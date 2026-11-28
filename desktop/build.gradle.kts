@@ -1,0 +1,137 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+// SloopyTV for the Linux desktop.
+//
+// The screens, view model and data layer are the Android app's own source files, compiled here
+// unchanged (see `shared` below). What cannot run off Android is replaced:
+//   src/main/kotlin/tv/sloopy/...   desktop versions of the platform pieces (player on libmpv,
+//                                   vault on the desktop keyring, database, storage, recorder)
+//   src/shims/kotlin/...            tiny stand-ins for the Android and TV-library APIs the shared
+//                                   screens call (Surface, Text, BackHandler, Context, Intent...)
+// Nothing in app/ is edited for the desktop.
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.ksp)
+}
+
+val appVersion = "0.6.45"
+
+kotlin {
+    jvmToolchain(17)
+    compilerOptions {
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.compose.ui.text.ExperimentalTextApi",
+            "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
+            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
+            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
+            "-opt-in=androidx.compose.foundation.layout.ExperimentalLayoutApi",
+            "-Xsuppress-version-warnings",
+        )
+    }
+}
+
+/** Android files that have a desktop replacement in src/main/kotlin (named *Desktop.kt). */
+val replacedOnDesktop = listOf(
+    "tv/sloopy/MainActivity.kt",
+    "tv/sloopy/SloopyApp.kt",
+    "tv/sloopy/TLog.kt",
+    "tv/sloopy/CrashLog.kt",
+    "tv/sloopy/SettingsLog.kt",
+    "tv/sloopy/data/Vault.kt",
+    "tv/sloopy/data/Storage.kt",
+    "tv/sloopy/data/db/SloopyDb.kt",
+    "tv/sloopy/player/**",
+    "tv/sloopy/record/Recorder.kt",
+    "tv/sloopy/update/Updater.kt",
+)
+
+// The Android sources, copied as they are into build/ minus the replaced files. A copy rather than
+// a second source root so the exclusions cannot also hide a desktop file of the same name.
+val shared by tasks.registering(Sync::class) {
+    from(rootProject.file("app/src/main/kotlin")) { exclude(replacedOnDesktop) }
+    // The one rewrite: Theme.kt's `Font(R.font.x, ...)` must reach the desktop loader in
+    // shims/tv/sloopy/ui/theme/FontRes.kt, not Compose's resource-id Font, which desktop cannot load.
+    filesMatching("tv/sloopy/ui/theme/Theme.kt") {
+        filter { line -> if (line == "import androidx.compose.ui.text.font.Font") "import tv.sloopy.ui.theme.Font" else line }
+    }
+    into(layout.buildDirectory.dir("shared/kotlin"))
+}
+
+sourceSets.main {
+    kotlin.srcDir(shared)
+    kotlin.srcDir("src/shims/kotlin")
+    resources.srcDir(layout.buildDirectory.dir("shared/res"))
+}
+
+// Fonts and the toad mark from the Android resources, served from the classpath.
+val sharedRes by tasks.registering(Sync::class) {
+    from(rootProject.file("app/src/main/res/font")) { into("font") }
+    from(rootProject.file("app/src/main/res/drawable-nodpi")) { into("drawable") }
+    from(rootProject.file("app/src/main/assets")) { into("assets") }
+    into(layout.buildDirectory.dir("shared/res"))
+}
+tasks.named("processResources") { dependsOn(sharedRes) }
+tasks.matching { it.name == "kspKotlin" }.configureEach { dependsOn(shared) }
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.generateKotlin", "true")
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(libs.kxml2)   // XmlPull for the guide parser; Android has it built in
+
+    implementation(compose.desktop.currentOs)
+    implementation(compose.foundation)
+    implementation(compose.ui)
+    implementation(compose.runtime)
+    implementation(libs.jb.navigation.compose)
+    implementation(libs.jb.lifecycle.viewmodel.compose)
+    implementation(libs.jb.lifecycle.runtime.compose)
+    implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.kotlinx.serialization.json)
+
+    implementation(libs.room.runtime)
+    implementation(libs.sqlite.bundled)
+    ksp(libs.room.compiler)
+    implementation(libs.datastore.preferences.core)
+
+    implementation(libs.okhttp)
+    implementation(libs.smbj)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.okhttp)
+    implementation(libs.nanohttpd)
+    implementation(libs.zxing.core)
+    implementation(libs.jna)
+}
+
+compose.desktop {
+    application {
+        mainClass = "tv.sloopy.desktop.MainKt"
+        jvmArgs += listOf("-Xmx1g", "-Dskiko.renderApi=OPENGL", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb, TargetFormat.Rpm)
+            packageName = "sloopytv"
+            packageVersion = appVersion
+            description = "SloopyTV: an IPTV player for Xtream Codes and M3U"
+            vendor = "SloopyTV"
+            modules("java.sql", "java.naming", "jdk.unsupported", "java.management", "jdk.crypto.ec")
+            linux {
+                iconFile.set(project.file("packaging/sloopytv.png"))
+                packageName = "sloopytv"
+                debPackageVersion = appVersion
+                rpmPackageVersion = appVersion.replace('-', '_')
+                appCategory = "AudioVideo"
+                menuGroup = "AudioVideo"
+                shortcut = true
+                debMaintainer = "sloopytv@users.noreply.github.com"
+            }
+        }
+        buildTypes.release.proguard { isEnabled.set(false) }
+    }
+}

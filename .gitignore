@@ -10,3 +10,9 @@ local.properties
 *.keystore
 keystore/
 dist/
+
+# Linux desktop packaging artefacts
+desktop/packaging/arch/src/
+desktop/packaging/arch/pkg/
+desktop/packaging/arch/*.tar.gz
+desktop/packaging/arch/*.pkg.tar.*

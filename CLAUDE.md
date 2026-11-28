@@ -642,6 +642,19 @@ a grabbed group.
   (zsh noclobber: use `>|`), `adb reverse tcp:8787 tcp:8787`, Settings › Providers › code server
   `http://127.0.0.1:8787`. Deploy with `npx wrangler@4 deploy` from `codes/`.
 
+## Linux desktop build (branch `desktop`, since 2026-11-28)
+`desktop/` compiles the Android app's sources unchanged with Compose Multiplatform: video on libmpv
+(JNA, software render API into Skia bitmaps, GPU decode via `hwdec=auto-copy-safe`), vault key in
+the desktop keyring via `secret-tool`, Room on bundled SQLite. See `desktop/README.md`. Rules:
+never edit `app/` for the desktop; add a shim in `desktop/src/shims` or a `*Desktop.kt`
+replacement (listed in `replacedOnDesktop`). The desktop Updater never offers updates, so the
+Android release channel (`sloopytv.apk`) is untouched. Test with throwaway `XDG_DATA_HOME` /
+`XDG_CACHE_HOME` and `SLOOPY_TEST_DEMO=1`, never the user's real login (same connection-limit rule
+as the emulator), and drive it through `SLOOPY_TEST_KEYS` rather than focusing the window (focusing
+it hands the user's own keystrokes to the app). Capture with `grim -T <stableId from hyprctl clients>`
+and `SLOOPY_RENDER_API=SOFTWARE` (the GL path stops drawing on a hidden workspace). Don't
+`pkill -f` a pattern that appears in your own command line; kill by `jps` PID.
+
 ## TV input conventions
 - Text fields (`Field` in `ProviderScreen.kt`) are two-stage: the row takes D-pad focus, OK opens the keyboard.
   The TV keyboard is a floating window that eats the Back that closes it and reports no IME inset.
