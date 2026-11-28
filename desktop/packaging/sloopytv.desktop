@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SloopyTV
+GenericName=IPTV Player
+Comment=Live TV, guide, movies and series from your Xtream Codes or M3U provider
+Exec=@BIN@ %U
+Icon=sloopytv
+Terminal=false
+Categories=AudioVideo;Video;TV;Player;
+Keywords=iptv;tv;xtream;m3u;guide;epg;
+StartupWMClass=sloopytv

@@ -1,0 +1,23 @@
+# SloopyTV for Arch Linux (and Omarchy, Manjaro, EndeavourOS).
+# Build from the repository: scripts/package-linux.sh makes the tarball this reads, then
+#   cd desktop/packaging/arch && makepkg -si
+pkgname=sloopytv
+pkgver=0.6.45
+pkgrel=1
+pkgdesc="IPTV player for Xtream Codes and M3U: live TV, guide, catch-up, movies and series"
+arch=('x86_64')
+license=('custom')
+depends=('mpv' 'libsecret' 'hicolor-icon-theme')
+optdepends=('zenity: folder picker for recordings')
+options=('!strip' '!debug')
+source=("sloopytv-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/sloopytv-${pkgver}-linux-x86_64"
+  install -d "$pkgdir/opt/sloopytv" "$pkgdir/usr/bin"
+  cp -a sloopytv/. "$pkgdir/opt/sloopytv/"
+  ln -s /opt/sloopytv/bin/sloopytv "$pkgdir/usr/bin/sloopytv"
+  install -Dm644 sloopytv.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/sloopytv.png"
+  sed "s|@BIN@|/usr/bin/sloopytv|" sloopytv.desktop | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/sloopytv.desktop"
+}

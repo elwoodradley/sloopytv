@@ -24,4 +24,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "sloopytv"
 include(":core")
-include(":app")
+// The Android app needs the Android SDK. A machine without one (the Linux desktop build) still
+// builds :core and :desktop; with ANDROID_HOME or local.properties set, nothing changes.
+val hasAndroidSdk = System.getenv("ANDROID_HOME") != null || System.getenv("ANDROID_SDK_ROOT") != null ||
+    file("local.properties").let { it.exists() && it.readText().contains("sdk.dir") }
+if (hasAndroidSdk) include(":app")
+include(":desktop")
