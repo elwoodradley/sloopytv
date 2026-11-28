@@ -265,6 +265,9 @@ fun SettingsScreen(vm: SloopyViewModel, go: (String) -> Unit, onBack: () -> Unit
                             else vm.toast("VLC is not installed on this box")
                         }
                         Text(if (vlc) "With VLC, channels and films open in VLC; Back returns here. The badge, recent channels and resume are VLC's own." else "Install VLC for Android TV to use it as the player, or for Open in VLC on a film.", style = Sloopy.body.copy(color = Sloopy.muted), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp).width(760.dp))
+                        val pass by vm.audioPassthrough.collectAsState()
+                        SettingRow("Sound", if (pass) "TO THE RECEIVER" else "DECODED ON THIS BOX") { scope.launch { vm.prefs.setAudioPassthrough(!pass) } }
+                        Text("To the receiver sends Dolby sound through HDMI untouched: the receiver decodes it and sets the level, and this box's volume does nothing to it. Decoded on this box turns it into plain stereo first, so the box's volume works on every channel. If a channel goes silent in that mode, the box has no decoder for its sound; switch back. Press OK on the picture and use Audio to change track on a channel with more than one.", style = Sloopy.body.copy(color = Sloopy.muted), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp).width(760.dp))
                         SettingRow("Match the TV's refresh rate to the stream", if (frm) "ON" else "OFF") { scope.launch { vm.prefs.setFrameRateMatch(!frm) } }
                         Text("Stops the judder on 50 fps channels when the TV runs at 60. The picture goes black for a moment when the rate changes.", style = Sloopy.body.copy(color = Sloopy.muted), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp).width(760.dp))
                         SettingRow("Tube power-on at launch", if (intro) "ON" else "OFF") { scope.launch { vm.prefs.setIntroEnabled(!intro) } }

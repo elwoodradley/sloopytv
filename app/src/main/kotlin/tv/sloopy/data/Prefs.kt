@@ -75,6 +75,9 @@ class Prefs(private val context: Context) {
 
     /** Ask the display for a refresh rate that matches the stream (50 Hz for European channels). */
     val frameRateMatch: Flow<Boolean> = ds.data.map { it[booleanPreferencesKey("frame_rate_match")] ?: false }
+    /** Dolby/DTS sent to the receiver as a bitstream (true) or decoded to PCM on the box (false). */
+    val audioPassthrough: Flow<Boolean> = ds.data.map { it[booleanPreferencesKey("audio_passthrough")] ?: true }
+    suspend fun setAudioPassthrough(v: Boolean) { if (audioPassthrough.first() != v) tv.sloopy.SettingsLog.note(context, "sound " + (if (v) "to the receiver" else "decoded on this box")); edit { it[booleanPreferencesKey("audio_passthrough")] = v } }
     suspend fun setFrameRateMatch(v: Boolean) { if (frameRateMatch.first() != v) tv.sloopy.SettingsLog.note(context, "frame-rate matching " + (if (v) "on" else "off")); edit { it[booleanPreferencesKey("frame_rate_match")] = v } }
 
     /** "provider" | "number" | "name", per group. */

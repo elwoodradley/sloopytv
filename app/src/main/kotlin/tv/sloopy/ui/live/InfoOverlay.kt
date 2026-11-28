@@ -65,6 +65,8 @@ fun InfoOverlay(
     openCopies: () -> Unit = {},
 ) {
     var sendTo by remember { mutableStateOf(false) }
+    var audioPick by remember { mutableStateOf(false) }
+    val pstate by vm.player.state.collectAsState()
     val recents by vm.recentChannels.collectAsState()
     val favourites by vm.favouriteIds.collectAsState()
     val strip = remember(recents, channel.id) { recents.filter { it.id != channel.id }.take(10) }
@@ -81,7 +83,7 @@ fun InfoOverlay(
                 if (ev.inKeys(OK_KEYS) && (ev.nativeKeyEvent.repeatCount > 0 || System.currentTimeMillis() - openedAt < 400)) return@onPreviewKeyEvent true
                 if (!ev.isDown) return@onPreviewKeyEvent false
                 idle++
-                if (ev.inKeys(BACK_KEYS)) { onClose(); true } else false
+                if (ev.inKeys(BACK_KEYS)) { if (audioPick) audioPick = false else onClose(); true } else false
             }
     ) {
         Osd(vm, channel, playing, quality)
@@ -115,6 +117,16 @@ fun InfoOverlay(
                     }
                 }
             }
+            if (audioPick) {
+                val t = pstate.audioTracks
+                tv.sloopy.ui.common.ChoicePrompt(
+                    "AUDIO", t.map { it.id to it.label } + ("auto" to (if (pstate.audioManual) "Back to automatic" else "Automatic")),
+                    current = t.firstOrNull { it.selected }?.id,
+                    onCancel = { audioPick = false },
+                    onPick = { k -> if (k == "auto") vm.player.audioAuto() else vm.player.selectAudio(k); audioPick = false; idle++ },
+                    note = if (pstate.audioManual) "Your pick holds until the next channel." else "Picked for you: the main track in your language with the most channels.",
+                )
+            }
             if (sendTo) {
                 val fl by vm.friends.collectAsState()
                 tv.sloopy.ui.common.ChoicePrompt("SEND TO", fl.map { it.first to it.second } + ("no" to "Not now"), onCancel = { sendTo = false }, onPick = { k -> if (k != "no") vm.sendToFriend(k, channel); sendTo = false })
@@ -129,6 +141,7 @@ fun InfoOverlay(
                 Spacer(Modifier.width(8.dp))
                 SloopyButton("Channels", onClick = { onClose(); openChannels() })
                 Spacer(Modifier.width(8.dp))
+                if (pstate.audioTracks.size > 1) { SloopyButton("Audio", onClick = { audioPick = true; idle++ }); Spacer(Modifier.width(8.dp)) }
                 val friends by vm.friends.collectAsState()
                 val healed by vm.healedFrom.collectAsState()
                 if (healed != null) { SloopyButton("Original copy", onClick = { vm.undoHeal(); onClose() }); Spacer(Modifier.width(8.dp)) }

@@ -153,6 +153,38 @@ a grabbed group.
   (raised by the `migration()` helper) makes the root show "PREPARING THE GUIDE" while a schema
   migration runs, so an index build on a million rows is never a black screen. About's guide
   line adds the database file size.
+- 0.6.46 (2026-11-28), the buddy's Shield + Onkyo: "quiet, mostly centre speaker since 0.6.45",
+  receiver reads "Dolby D+ 2.0" on a DIRECT E-AC3 output. Nothing in the audio path changed in
+  any release (Media3 1.7.1 since day one, no audio attributes, tunnelling or offload; the only
+  player diff 0.6.40→0.6.45 is the SMB data source); the channel's feed changed from AAC (decoded
+  to PCM, box volume applies) to DD+ 2.0 passthrough (dialnorm, box volume does nothing). Built
+  anyway: `core/player/AudioPick` (tested) ranks tracks playable → not description/commentary
+  (role flags or label words) → box language (und = neutral, 3-letter codes mapped) → MAIN flag →
+  channels → bitrate → stream order; `PlayerHolder.audioTracksChanged` lists every audio track in
+  `PlayerState.audioTracks` ("English · E-AC3 · 5.1 · main", TLog line "audio tracks: * …"),
+  and once per stream, after the library has chosen, overrides to AudioPick's choice when it
+  differs; `selectAudio`/`audioAuto` for the viewer (overrides are cleared in `play()`, they are
+  per stream). Overlay "Audio" button (only with >1 track) and the VOD player's Menu key open a
+  ChoicePrompt with "now" on the playing track and Automatic / Back to automatic. Settings ›
+  Picture › Sound: "To the receiver" (default) / "Decoded on this box" = `prefs.audioPassthrough`
+  → `PlayerHolder.setPassthrough` rebuilds the player with `SloopyRenderers`, whose audio sink is
+  built on `AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES` (PCM stereo only, so Dolby is decoded by
+  the box's own decoder; a box with none plays silent video, the setting text says to switch
+  back). The badge's audio part reads the selected track's format when the renderer's is null
+  mid-switch. Not the app's to fix: the channel mask of the passthrough output comes from the
+  stream's own frames and the receiver follows the frames. Verified on the emulator with the
+  Apple HLS demo (two AAC renditions): picker, switch, "Back to automatic", Sound toggle, and
+  audio_flinger showing PCM 16-bit stereo in decoded mode.
+- Machine note, 2026-11-28: work moved to the user's Mac Studio (M5 Max). Installed: Homebrew
+  `openjdk@17` (JAVA_HOME `/opt/homebrew/opt/openjdk@17`), cask `android-commandlinetools`
+  (ANDROID_HOME `/opt/homebrew/share/android-commandlinetools`; platform 35, build-tools 35.0.0,
+  platform-tools, emulator, `system-images;android-34;android-tv;arm64-v8a`), AVD `tube_tv` on
+  the `tv_1080p` device (boots in ~25 s; `-gpu host` not needed). `local.properties` points at the
+  SDK (git-ignored). The JVM reaches the network normally here: no `--offline`, no curl-into-m2.
+  The copied `core/build` and `app/build` carried the old Mac's paths and broke dexing
+  ("located outside the root directory"); delete both once after any such copy. `gh` has no valid
+  token on this machine, so releases need `gh auth login` once, or a token for the curl REST steps.
+  uiautomator does not see Compose D-pad focus on this image; drive by screenshots.
 - 0.6.45 (2026-11-11), buddy: "No guide for ESPN, OK plays an old listing instead of live". The
   guide's `cellAt` fell back to the row's last programme when nothing covered the cursor time, so
   on a channel whose listings had run out the "now" cursor sat on a programme that ended hours

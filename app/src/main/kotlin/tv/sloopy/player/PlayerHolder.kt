@@ -8,7 +8,15 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import java.util.Locale
+import tv.sloopy.core.player.AudioCandidate
+import tv.sloopy.core.player.AudioPick
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -19,6 +27,9 @@ import kotlinx.coroutines.flow.StateFlow
 import tv.sloopy.TLog
 import tv.sloopy.core.Redact
 import tv.sloopy.data.AndroidHttp
+
+/** One audio track of the stream, for the picker. `id` is "group:track" within the current stream. */
+data class AudioTrack(val id: String, val label: String, val selected: Boolean, val supported: Boolean)
 
 data class PlayerState(
     val isPlaying: Boolean = false,
@@ -36,7 +47,23 @@ data class PlayerState(
     val frameRate: Float = 0f,
     /** Playback reached the end of a film or episode. */
     val ended: Boolean = false,
+    /** Every audio track the stream offers, in stream order, with the one playing marked. */
+    val audioTracks: List<AudioTrack> = emptyList(),
+    /** The viewer picked the audio track by hand (the picker shows it against Automatic). */
+    val audioManual: Boolean = false,
 )
+
+/**
+ * The stock renderers, except that with passthrough off the audio sink claims to be a plain
+ * stereo PCM output, so Dolby and DTS tracks are decoded on the box instead of being sent as a
+ * bitstream to the receiver. Decoded sound follows the box's own volume; a bitstream does not.
+ */
+@UnstableApi
+private class SloopyRenderers(ctx: Context, private val passthrough: Boolean) : DefaultRenderersFactory(ctx) {
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
+        if (passthrough) super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+        else @Suppress("DEPRECATION") DefaultAudioSink.Builder(context).setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES).build()
+}
 
 /**
  * One ExoPlayer for the whole app. Live TV uses MPEG-TS over HTTP or HLS; VOD is plain
@@ -55,6 +82,12 @@ class PlayerHolder(context: Context) {
 
     private val appContext = context.applicationContext
     private var bufferMode = "large"
+    private var passthrough = true
+    /** Audio track groups of the current stream by picker id, for overrides. */
+    private var audioGroups: Map<String, Pair<Tracks.Group, Int>> = emptyMap()
+    /** The URL the automatic audio choice has already been made for, so it runs once per stream. */
+    private var autoPickedUrl: String? = null
+    private var manualAudio = false
     /** Rebuilt when the buffer size changes; Compose reads it as state so views re-attach. */
     var player: ExoPlayer by mutableStateOf(build("large"))
         private set
@@ -63,17 +96,28 @@ class PlayerHolder(context: Context) {
     fun setBuffer(mode: String) {
         if (mode == bufferMode) return
         bufferMode = mode
+        rebuild()
+    }
+
+    /** Dolby/DTS as a bitstream to the receiver (true, the default) or decoded to PCM on the box. */
+    fun setPassthrough(on: Boolean) {
+        if (on == passthrough) return
+        passthrough = on
+        rebuild()
+    }
+
+    private fun rebuild() {
         val url = currentUrl; val live = _state.value.isLive
         val pos = if (live) 0L else player.currentPosition
         val old = player
         old.stop(); old.release()
-        player = build(mode)
+        player = build(bufferMode)
         if (url != null) play(url, live, pos)
     }
 
     private fun build(mode: String): ExoPlayer = ExoPlayer.Builder(appContext)
         .setRenderersFactory(
-            DefaultRenderersFactory(appContext)
+            SloopyRenderers(appContext, passthrough)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
         )
@@ -118,12 +162,13 @@ class PlayerHolder(context: Context) {
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                     _state.value = _state.value.copy(videoWidth = videoSize.width, videoHeight = videoSize.height, quality = describe(videoSize.width, videoSize.height))
                 }
-                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                override fun onTracksChanged(tracks: Tracks) {
                     val s = _state.value
                     val q = describe(s.videoWidth, s.videoHeight) ?: s.quality   // early track events carry no formats yet
                     TLog.d { "stream quality: $q" }
                     val fps = player.videoFormat?.frameRate ?: 0f
                     _state.value = s.copy(quality = q, frameRate = if (fps > 0f) fps else s.frameRate)
+                    audioTracksChanged(tracks)
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     TLog.w { "player error ${error.errorCodeName}: ${Redact.apply(error.message)}" }
@@ -142,10 +187,82 @@ class PlayerHolder(context: Context) {
             })
         }
 
+    /**
+     * Lists the stream's audio tracks for the picker, logs them, and once per stream, after the
+     * library has made its choice, moves to the track `AudioPick` prefers when that differs: a
+     * main track over audio description or commentary, the box's language, then the most
+     * channels. A viewer's own pick (`selectAudio`) stands until the next stream.
+     */
+    private fun audioTracksChanged(tracks: Tracks) {
+        val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val byId = LinkedHashMap<String, Pair<Tracks.Group, Int>>()
+        val cands = ArrayList<AudioCandidate>()
+        val infos = ArrayList<AudioTrack>()
+        groups.forEachIndexed { gi, g ->
+            for (ti in 0 until g.length) {
+                val f = g.getTrackFormat(ti)
+                val id = "$gi:$ti"
+                byId[id] = g to ti
+                val desc = f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO != 0
+                val comm = f.roleFlags and C.ROLE_FLAG_COMMENTARY != 0
+                val main = f.roleFlags and C.ROLE_FLAG_MAIN != 0
+                val ok = g.isTrackSupported(ti)
+                cands.add(AudioCandidate(id, ok, f.language, f.label, f.channelCount, f.bitrate, desc, comm, main))
+                val parts = ArrayList<String>()
+                languageName(f.language)?.let { parts.add(it) }
+                codecName(f.sampleMimeType)?.let { parts.add(it) }
+                channelsName(f.channelCount)?.let { parts.add(it) }
+                if (desc) parts.add("audio description") else if (comm) parts.add("commentary") else if (main) parts.add("main")
+                f.label?.takeIf { it.isNotBlank() && parts.none { p -> p.equals(it, true) } }?.let { parts.add(it) }
+                if (!ok) parts.add("not playable on this box")
+                infos.add(AudioTrack(id, parts.joinToString(" · ").ifEmpty { "Track ${infos.size + 1}" }, g.isTrackSelected(ti), ok))
+            }
+        }
+        audioGroups = byId
+        _state.value = _state.value.copy(audioTracks = infos, audioManual = manualAudio)
+        TLog.d { "audio tracks: " + infos.joinToString(" | ") { (if (it.selected) "* " else "") + it.label }.ifEmpty { "none" } }
+        val url = currentUrl ?: return
+        val selected = infos.firstOrNull { it.selected } ?: return   // the library has not chosen yet
+        if (manualAudio || autoPickedUrl == url) return
+        autoPickedUrl = url
+        val best = AudioPick.best(cands, Locale.getDefault().language) ?: return
+        if (best.id == selected.id || !best.supported) return
+        val (g, ti) = byId[best.id] ?: return
+        TLog.d { "audio: library chose ${selected.label}; switching to ${infos.first { it.id == best.id }.label}" }
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, ti)).build()
+    }
+
+    /** The viewer's pick from the audio menu; holds until the next stream. */
+    fun selectAudio(id: String) {
+        val (g, ti) = audioGroups[id] ?: return
+        manualAudio = true
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, ti)).build()
+    }
+
+    /** Back to the automatic choice for this stream. */
+    fun audioAuto() {
+        manualAudio = false
+        autoPickedUrl = null
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
+    }
+
+    private fun languageName(code: String?): String? {
+        val c = code?.trim()?.takeIf { it.isNotEmpty() && !it.equals("und", true) } ?: return null
+        val name = runCatching { Locale.forLanguageTag(c).getDisplayLanguage(Locale.getDefault()) }.getOrNull()
+        return if (name.isNullOrBlank() || name.equals(c, true)) c.uppercase() else name
+    }
+
+    private fun channelsName(ch: Int): String? = when (ch) { 1 -> "mono"; 2 -> "2.0"; 6 -> "5.1"; 8 -> "7.1"; else -> if (ch > 0) "$ch ch" else null }
+
     /** Human line for the badge from the formats the player is actually decoding. */
     private fun describe(w: Int, h: Int): String? {
         val v = player.videoFormat
-        val a = player.audioFormat
+        // During an audio track switch the renderer has no format for a moment; the selected
+        // track's own format keeps the badge's audio part from blinking out.
+        val a = player.audioFormat ?: player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+            ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
         if (v == null && a == null && h <= 0) return null
         val parts = ArrayList<String>()
         val height = if (h > 0) h else v?.height ?: 0
@@ -190,6 +307,10 @@ class PlayerHolder(context: Context) {
         currentUrl = url
         RecordTee.playingUrl = if (isLive) url else null
         retries = 0
+        // Audio overrides are per stream: a pick made on one channel must not pin a track group
+        // index on the next.
+        manualAudio = false; autoPickedUrl = null; audioGroups = emptyMap()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
         _state.value = PlayerState(isLive = isLive, isBuffering = true)
         val item = MediaItem.Builder().setUri(url).apply {
             if (isLive) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(6_000).build())

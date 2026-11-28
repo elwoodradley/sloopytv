@@ -1463,6 +1463,8 @@ class SloopyViewModel(app: Application) : AndroidViewModel(app) {
     val introEnabled: StateFlow<Boolean> = prefs.introEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val bufferSize: StateFlow<String> = prefs.bufferSize.stateIn(viewModelScope, SharingStarted.Eagerly, "large")
     init { safeScope.launch { bufferSize.collect { player.setBuffer(it) } } }
+    val audioPassthrough: StateFlow<Boolean> = prefs.audioPassthrough.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    init { safeScope.launch { audioPassthrough.collect { player.setPassthrough(it) } } }
 
     // ---- External player (VLC) ----------------------------------------------------------------
     val externalPlayer: StateFlow<String> = prefs.externalPlayer.stateIn(viewModelScope, SharingStarted.Eagerly, "builtin")

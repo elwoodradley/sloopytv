@@ -51,6 +51,7 @@ fun VodPlayerScreen(vm: SloopyViewModel, onBack: () -> Unit) {
     val playing by vm.playing.collectAsState()
     val state by vm.player.state.collectAsState()
     var showBar by remember { mutableStateOf(true) }
+    var audioPick by remember { mutableStateOf(false) }
     var tick by remember { mutableStateOf(0) }
     var pos by remember { mutableStateOf(0L) }
     var dur by remember { mutableStateOf(0L) }
@@ -99,6 +100,7 @@ fun VodPlayerScreen(vm: SloopyViewModel, onBack: () -> Unit) {
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
             .onPreviewKeyEvent { ev ->
+                if (audioPick) return@onPreviewKeyEvent false   // the audio menu has the keys
                 if (!ev.isDown) return@onPreviewKeyEvent false
                 val p = vm.player.player
                 fun seek(ms: Long) { p.seekTo((p.currentPosition + ms).coerceIn(0, dur.coerceAtLeast(0))); showBar = true; tick++ }
@@ -113,6 +115,7 @@ fun VodPlayerScreen(vm: SloopyViewModel, onBack: () -> Unit) {
                     ev.isKey(Key.DirectionDown) -> { seek(-60_000); true }
                     ev.isKey(Key.DirectionUp) -> { seek(60_000); true }
                     ev.isKey(Key.MediaStop) -> { leave(); true }
+                    ev.isKey(Key.Menu) -> { if (state.audioTracks.size > 1) { audioPick = true } else showBar = true; tick++; true }
                     else -> false
                 }
             }
@@ -136,6 +139,7 @@ fun VodPlayerScreen(vm: SloopyViewModel, onBack: () -> Unit) {
                     Text(v?.title?.uppercase() ?: "", style = Sloopy.osdName.copy(fontSize = Sloopy.titleBig.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (v?.subtitle != null) Text(v.subtitle, style = Sloopy.bodyBig.copy(color = Color.White.copy(alpha = 0.8f)), modifier = Modifier.padding(top = 6.dp))
                     if (state.quality != null) Text(state.quality!!, style = Sloopy.mono14.copy(color = Color.White.copy(alpha = 0.6f)), modifier = Modifier.padding(top = 6.dp))
+                    if (state.audioTracks.size > 1) Text("Menu · audio tracks", style = Sloopy.label.copy(color = Sloopy.dim), modifier = Modifier.padding(top = 6.dp))
                     Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(fmtMs(pos), style = Sloopy.mono16.copy(color = Color.White))
                         Spacer(Modifier.width(16.dp))
@@ -147,6 +151,15 @@ fun VodPlayerScreen(vm: SloopyViewModel, onBack: () -> Unit) {
                     if (state.error != null) Text(state.error!!, style = Sloopy.bodyBig.copy(color = Sloopy.amber))
                 }
             }
+        }
+        if (audioPick) {
+            val t = state.audioTracks
+            tv.sloopy.ui.common.ChoicePrompt(
+                "AUDIO", t.map { it.id to it.label } + ("auto" to (if (state.audioManual) "Back to automatic" else "Automatic")),
+                current = t.firstOrNull { it.selected }?.id,
+                onCancel = { audioPick = false; runCatching { focus.requestFocus() } },
+                onPick = { k -> if (k == "auto") vm.player.audioAuto() else vm.player.selectAudio(k); audioPick = false; runCatching { focus.requestFocus() } },
+            )
         }
     }
 }
