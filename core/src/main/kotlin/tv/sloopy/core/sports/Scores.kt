@@ -53,7 +53,7 @@ class Scores(private val http: Http) {
     suspend fun games(league: String, yyyymmdd: String? = null): List<Game> = withContext(Dispatchers.IO) { gamesIo(league, yyyymmdd) }
     private suspend fun gamesIo(league: String, yyyymmdd: String? = null): List<Game> {
         val path = path(league) ?: return emptyList()
-        val extra = (if (yyyymmdd != null) "&dates=$yyyymmdd" else "") + (if (league == "college-football") "&groups=80&limit=200" else "")
+        val extra = (if (yyyymmdd != null) "&dates=$yyyymmdd" else "") + collegeGroups(league) + (if (league in COLLEGE) "&limit=400" else "")
         val text = http.get("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?lang=en&region=us$extra", timeoutMs = 10_000).use { r ->
             if (!r.ok) return emptyList()
             r.body.readBytes().decodeToString()
@@ -63,11 +63,11 @@ class Scores(private val http: Http) {
         return events.mapNotNull { e -> runCatching { parse(e.jsonObject, league) }.getOrNull() }
     }
 
-    /** Every team in a league: id, name, abbreviation, logo. College football is the top division only. */
+    /** Every team in a league: id, name, abbreviation, logo. College is the top division only (FBS, Division I). */
     suspend fun teams(league: String): List<Team> = withContext(Dispatchers.IO) { teamsIo(league) }
     private suspend fun teamsIo(league: String): List<Team> {
         val path = path(league) ?: return emptyList()
-        val extra = if (league == "college-football") "&groups=80" else ""
+        val extra = collegeGroups(league)
         val text = http.get("https://site.api.espn.com/apis/site/v2/sports/$path/teams?limit=500$extra", timeoutMs = 15_000).use { r ->
             if (!r.ok) return emptyList()
             r.body.readBytes().decodeToString()
@@ -89,7 +89,7 @@ class Scores(private val http: Http) {
      */
     private suspend fun standingsIo(league: String): List<StandingsGroup> {
         val out = ArrayList<StandingsGroup>()
-        if (league == "college-football") out.addAll(rankings(league))
+        if (league in COLLEGE) out.addAll(rankings(league))
         out.addAll(standingsTable(league, ""))
         if (league in setOf("nfl", "nba", "nhl", "mlb")) out.addAll(standingsTable(league, "?level=3"))
         return out
@@ -155,8 +155,18 @@ class Scores(private val http: Http) {
 
     private fun path(league: String): String? = when (league) {
         "nfl" -> "football/nfl"; "college-football" -> "football/college-football"; "nba" -> "basketball/nba"; "mlb" -> "baseball/mlb"; "nhl" -> "hockey/nhl"
+        "mens-college-basketball" -> "basketball/mens-college-basketball"
         "mls" -> "soccer/usa.1"; "epl" -> "soccer/eng.1"; "efl" -> "soccer/eng.2"
         else -> null
+    }
+
+    /**
+     * ESPN's college scoreboards and team lists cover the top division only when asked by group:
+     * 80 is FBS football, 50 is Division I basketball. Without it the scoreboard is the Top 25's
+     * games alone (one event on a weekday) and the team list is a handful.
+     */
+    private fun collegeGroups(league: String): String = when (league) {
+        "college-football" -> "&groups=80"; "mens-college-basketball" -> "&groups=50"; else -> ""
     }
 
     private fun parse(e: JsonObject, league: String): Game? {
@@ -200,7 +210,7 @@ class Scores(private val http: Http) {
     suspend fun playoffs(league: String, days: List<String>): List<Game> = withContext(Dispatchers.IO) { playoffsIo(league, days) }
     private suspend fun playoffsIo(league: String, days: List<String>): List<Game> {
         val path = path(league) ?: return emptyList()
-        val extra = if (league == "college-football") "&groups=80&limit=300" else "&limit=300"
+        val extra = collegeGroups(league) + "&limit=300"
         val seen = LinkedHashMap<String, Game>()
         for (d in days) {
             val text = runCatching {
@@ -226,10 +236,13 @@ class Scores(private val http: Http) {
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 
     companion object {
-        val LEAGUES = listOf("nfl", "college-football", "nba", "nhl", "mlb", "mls", "epl", "efl")
+        val LEAGUES = listOf("nfl", "college-football", "nba", "mens-college-basketball", "nhl", "mlb", "mls", "epl", "efl")
         val SOCCER = setOf("mls", "epl", "efl")
+        /** The college leagues: polls ahead of the conference tables, conference record as the note. */
+        val COLLEGE = setOf("college-football", "mens-college-basketball")
         fun leagueName(league: String) = when (league) {
             "nfl" -> "NFL"; "college-football" -> "College football"; "nba" -> "NBA"; "nhl" -> "NHL"; "mlb" -> "MLB"
+            "mens-college-basketball" -> "College basketball"
             "mls" -> "MLS"; "epl" -> "Premier League"; "efl" -> "EFL Championship"
             else -> league.uppercase()
         }
@@ -247,7 +260,7 @@ class Scores(private val http: Http) {
         fun noteLine(league: String, stats: Map<String, String>): String = when (league) {
             "nhl", "mls", "epl", "efl" -> stats["points"]?.let { "$it pts" } ?: ""
             "nfl" -> stats["streak"] ?: ""
-            "college-football" -> stats["vsconf"]?.let { "$it conf" } ?: (stats["streak"] ?: "")
+            in COLLEGE -> stats["vsconf"]?.let { "$it conf" } ?: (stats["streak"] ?: "")
             else -> stats["gamesBehind"]?.let { if (it == "-" || it == "0") "" else "$it GB" } ?: ""
         }
         /** Words a network's channel name is expected to carry, for the fallback mapping. */
@@ -260,7 +273,7 @@ class Scores(private val http: Http) {
 
         /** The word a provider's per-game package group carries for the league ("US| NFL PACKAGE"). */
         fun packageWord(league: String): String? = when (league) {
-            "nfl" -> "NFL"; "nba" -> "NBA"; "nhl" -> "NHL"; "mlb" -> "MLB"; "college-football" -> "NCAAF"; "mls" -> "MLS"
+            "nfl" -> "NFL"; "nba" -> "NBA"; "nhl" -> "NHL"; "mlb" -> "MLB"; "college-football" -> "NCAAF"; "mens-college-basketball" -> "NCAAB"; "mls" -> "MLS"
             else -> null
         }
 

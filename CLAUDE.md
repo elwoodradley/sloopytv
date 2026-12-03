@@ -153,6 +153,20 @@ a grabbed group.
   (raised by the `migration()` helper) makes the root show "PREPARING THE GUIDE" while a schema
   migration runs, so an index build on a million rows is never a black screen. About's guide
   line adds the database file size.
+- 0.6.47 (2026-12-03): men's college basketball in the Sports hub, the user's ask. League id
+  `mens-college-basketball` (ESPN `basketball/mens-college-basketball`), in `Scores.LEAGUES` after
+  the NBA, name "College basketball", package word NCAAB. `Scores.COLLEGE` groups it with college
+  football: polls (AP Top 25) ahead of the conference tables, "n-n conf" as the row note, and
+  `collegeGroups(league)` puts `&groups=80` (FBS) / `&groups=50` (Division I) on the scoreboard,
+  team list and playoff calls, because without the group ESPN's basketball scoreboard is the Top
+  25's games only (one event on a weekday, 29 with the group) and the team list is a handful (365
+  with it). Scoreboard limit 400 for both college leagues (a Saturday slate). Standings = 32
+  conference cards in the existing grid + the poll. Nothing in the screen is per league, so the
+  day tiles, the card, My teams, the WHICH LEAGUE picker and the Standings rail row picked it up
+  from `LEAGUES`. Season passes still check NFL and college football only (`scheduleAgrees`).
+  Verified on the emulator: Sunday showed "College basketball · 41" tiles with networks (SEC
+  Network, BTN, SECN+, ESPN+) and the standings page loaded. `CollegeBasketballTest` covers the
+  table entries.
 - 0.6.46 (2026-11-28), the buddy's Shield + Onkyo: "quiet, mostly centre speaker since 0.6.45",
   receiver reads "Dolby D+ 2.0" on a DIRECT E-AC3 output. Nothing in the audio path changed in
   any release (Media3 1.7.1 since day one, no audio attributes, tunnelling or offload; the only
