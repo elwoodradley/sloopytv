@@ -501,9 +501,17 @@ async function toadTags(request, env) {
   }
 }
 
+// This month first, then the five before it, so a surprise on the Anthropic bill can be
+// matched against what the Toad actually spent (the counters live 400 days in KV).
 async function toadAdmin(env) {
-  const m = (await env.CODES.get("toad:spend:" + monthKey(), "json")) || { usd: 0, calls: 0 };
-  return json({ ok: true, month: monthKey(), usd: Math.round(m.usd * 10000) / 10000, calls: m.calls, keySet: !!env.ANTHROPIC_KEY });
+  const months = [];
+  const d = new Date();
+  for (let i = 0; i < 6; i++) {
+    const mk = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7);
+    const m = (await env.CODES.get("toad:spend:" + mk, "json")) || { usd: 0, calls: 0 };
+    months.push({ month: mk, usd: Math.round(m.usd * 10000) / 10000, calls: m.calls });
+  }
+  return json({ ok: true, month: months[0].month, usd: months[0].usd, calls: months[0].calls, months, keySet: !!env.ANTHROPIC_KEY });
 }
 
 // ---- friends: opt-in presence and send-to-TV --------------------------------------------------
@@ -732,7 +740,7 @@ function loadReps(){api("GET","/admin/reports").then(function(j){if(!j.ok)return
 $("opsave").onclick=function(){api("POST","/admin/config",{operatorName:$("opname").value}).then(function(j){$("opmsg").textContent=j.ok?"Saved.":j.error})}
 $("annsend").onclick=function(){api("POST","/admin/config",{announcementText:$("ann").value}).then(function(j){$("annmsg").textContent=j.ok?(j.announcementText?"Sent. Sticks show it on their next open.":"Cleared."):j.error})}
 $("annclear").onclick=function(){$("ann").value="";api("POST","/admin/config",{announcementText:""}).then(function(j){$("annmsg").textContent=j.ok?"Cleared.":j.error})}
-function loadToad(){api("GET","/admin/toad").then(function(j){if(j.ok)$("toadspend").textContent=(j.keySet?"":"No Claude key on the server yet. ")+"This month ("+j.month+"): "+j.calls+" requests, about $"+j.usd.toFixed(2)+"."})}
+function loadToad(){api("GET","/admin/toad").then(function(j){if(!j.ok)return;var line=(j.keySet?"":"No Claude key on the server yet. ")+"This month ("+j.month+"): "+j.calls+" requests, about $"+j.usd.toFixed(2)+".";var past=(j.months||[]).slice(1).filter(function(m){return m.calls>0}).map(function(m){return m.month+": "+m.calls+" requests, $"+m.usd.toFixed(2)});if(past.length)line+=" Earlier: "+past.join(" · ")+".";$("toadspend").textContent=line})}
 $("toadsave").onclick=function(){api("POST","/admin/config",{toadEnabled:$("toadon").checked,toadSticks:$("toadsticks").value,toadDailyCap:$("toadcap").value,toadModel:$("toadmodel").value}).then(function(j){$("toadmsg").textContent=j.ok?(j.toadEnabled?("Toad on"+(j.toadSticks?" for "+j.toadSticks.split(" ").length+" stick(s).":" for every stick.")):"Toad off."):j.error;if(j.ok)$("toadsticks").value=j.toadSticks||""})}
 $("repsave").onclick=function(){api("POST","/admin/config",{reportsEnabled:$("repon").checked,telegramToken:$("tgtok").value,discordWebhook:$("dcweb").value}).then(function(j){$("repmsg").textContent=j.ok?(j.reportsEnabled?"Reports on.":"Reports off."):j.error;if(j.ok){$("tgtok").value=j.telegramToken||"";$("dcweb").value=j.discordWebhook||""}})}
 $("reptest").onclick=function(){$("repmsg").textContent="Sending…";api("POST","/admin/report-test").then(function(j){$("repmsg").textContent=j.ok?"Sent. Check the phone.":j.error})}

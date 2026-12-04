@@ -153,6 +153,17 @@ a grabbed group.
   (raised by the `migration()` helper) makes the root show "PREPARING THE GUIDE" while a schema
   migration runs, so an index build on a million rows is never a black screen. About's guide
   line adds the database file size.
+- Code server, 2026-12-03 (not yet deployed; wrangler is not signed in on the Mac Studio, run
+  `npx wrangler@4 login` in `codes/` once, then `npx wrangler@4 deploy`): `GET /admin/toad` returns
+  `months` (this month and the five before, `toad:spend:YYYY-MM`) and the admin page's Toad line
+  lists earlier months with calls. Reason: the user's Anthropic console showed about $55 of a $200
+  credit gone while the Worker had 0 Toad calls in December; at Haiku prices the Toad cannot reach
+  that (an ask is ~$0.0002, a tags call ~$0.003), so the spend is on another key or another client
+  of the same key. The key was never in git (history scanned for `sk-ant-`), Claude Code here signs
+  in with the account (no `ANTHROPIC_API_KEY` in the shell or settings), and the app never calls
+  Anthropic itself. Where to look: console.anthropic.com › Usage (group by API key and model) and
+  Settings › API keys (last-used dates); rotate the Worker's key with `wrangler secret put
+  ANTHROPIC_KEY` and update `keystore/anthropic-key.txt` if the spend is on it.
 - 0.6.47 (2026-12-03): men's college basketball in the Sports hub, the user's ask. League id
   `mens-college-basketball` (ESPN `basketball/mens-college-basketball`), in `Scores.LEAGUES` after
   the NBA, name "College basketball", package word NCAAB. `Scores.COLLEGE` groups it with college
