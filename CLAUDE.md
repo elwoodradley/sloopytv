@@ -153,6 +153,17 @@ a grabbed group.
   (raised by the `migration()` helper) makes the root show "PREPARING THE GUIDE" while a schema
   migration runs, so an index build on a million rows is never a black screen. About's guide
   line adds the database file size.
+- 0.6.49 (2026-12-08), the buddy: "on first open, the code window lets you go Left into the
+  menu behind it". The welcome window in `ProviderScreen` is a Box over the form, not a
+  Dialog, so a D-pad move with no candidate inside it fell through to the form (the code field
+  top right, the kind buttons, the strip). Its Column is now
+  `.focusProperties { exit = { FocusRequester.Cancel } }.focusGroup()`: the properties must come
+  BEFORE `focusGroup()` in the chain (they apply to the next focus target down the chain); the
+  other order compiled and did nothing, verified both ways on the emulator (remove the Demo
+  provider to raise the window; Left/Up from the code field and Down/Right from Try the demo
+  stay put). Pre-existing and left alone: a Back that closes the TV keyboard leaves the text
+  field in its editing stage with the amber cursor, and D-pad keys move the cursor until a
+  second Back.
 - 0.6.48 (2026-12-08), the buddy: "when a channel freezes it's stuck; flip away and back and it's
   fine". The player only reopened a stream on a `PlaybackException`; a feed that goes quiet with
   the socket open sat in HANG ON until OkHttp's 30 s read timeout (or for ever if bytes trickled),

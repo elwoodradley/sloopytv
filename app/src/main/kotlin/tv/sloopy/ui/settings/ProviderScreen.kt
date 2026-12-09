@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -239,7 +240,11 @@ fun ProviderScreen(vm: SloopyViewModel, providerId: String?, onDone: () -> Unit,
 
     if (welcome) {
         Box(Modifier.fillMaxSize().background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(760.dp).background(Sloopy.ground).padding(40.dp)) {
+            // The window sits over the form and the strip; the cursor must not wander out of it
+            // (the buddy, 2026-12-08: Left from the code field landed on the menu behind).
+            Column(Modifier.width(760.dp).background(Sloopy.ground).padding(40.dp)
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup()) {
                 Label("Welcome")
                 Text("ADD YOUR SERVICE", style = Sloopy.titleBig)
                 if (codeServer.isNotBlank()) {
