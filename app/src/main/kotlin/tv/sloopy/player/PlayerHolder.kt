@@ -1,6 +1,9 @@
 package tv.sloopy.player
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +20,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.util.Locale
 import tv.sloopy.core.player.AudioCandidate
 import tv.sloopy.core.player.AudioPick
+import tv.sloopy.core.player.StallWatch
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -76,9 +80,71 @@ class PlayerHolder(context: Context) {
     val state: StateFlow<PlayerState> = _state
 
     private var retries = 0
+    /** When the stream was last reopened; `retries` only clears after a stretch of good playback. */
+    private var lastReopenAt = 0L
     private var currentUrl: String? = null
     /** Called once the retries are spent: the view model may switch to a copy or diagnose. */
     var onFailed: ((PlaybackException) -> Unit)? = null
+
+    /**
+     * The stall watch (see `StallWatch`): every two seconds on a live stream, reopen it when it
+     * has been buffering for ten seconds or the picture has not moved for eight while "playing".
+     * The buddy's report, 2026-12-08: "when a channel freezes it's stuck; flip away and back and
+     * it's fine". The library only reports a failure when the connection breaks; a feed that goes
+     * quiet with the socket open never fails, so nothing reopened it.
+     */
+    private val watch = StallWatch()
+    private val handler = Handler(Looper.getMainLooper())
+    private var watching = false
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!watching || currentUrl == null || !_state.value.isLive) return
+            val p = player
+            val now = SystemClock.elapsedRealtime()
+            if (p.isPlaying && now - lastReopenAt > GOOD_RUN_MS) retries = 0
+            val rendered = if (p.videoFormat != null) p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() } else null
+            when (watch.tick(now, p.playbackState == Player.STATE_BUFFERING && p.playWhenReady, p.isPlaying, rendered)) {
+                StallWatch.Verdict.BUFFERING -> stalled("stuck buffering", "The stream stopped sending")
+                StallWatch.Verdict.FROZEN -> stalled("picture frozen", "The picture froze and the stream would not come back")
+                StallWatch.Verdict.OK -> {}
+            }
+            // `stalled` may have stopped the watch (retries spent): do not post the next tick then.
+            if (watching) handler.postDelayed(this, TICK_MS)
+        }
+    }
+
+    private fun startWatch() { handler.removeCallbacks(tick); watch.reset(); watching = true; handler.postDelayed(tick, TICK_MS) }
+    private fun stopWatch() { watching = false; handler.removeCallbacks(tick) }
+
+    /**
+     * Tear the stream down and open it again, as the viewer would by changing channel and back.
+     * `prepare()` alone does nothing unless the player is idle, so `stop()` first; that closes the
+     * socket and the new prepare opens a fresh one at the live edge. False when the retries are
+     * spent, so the caller can give up.
+     */
+    private fun reopen(why: String): Boolean {
+        val url = currentUrl ?: return false
+        if (retries >= MAX_RETRIES) return false
+        retries++
+        lastReopenAt = SystemClock.elapsedRealtime()
+        TLog.w { "stream $why; reopening ($retries/$MAX_RETRIES) ${Redact.apply(url)}" }
+        watch.reset()
+        _state.value = _state.value.copy(reconnecting = true, error = null)
+        val p = player
+        p.stop()
+        p.seekToDefaultPosition()
+        p.prepare()
+        p.play()
+        return true
+    }
+
+    private fun stalled(why: String, text: String) {
+        if (reopen(why)) return
+        TLog.w { "stream $why; retries spent" }
+        stopWatch()
+        _state.value = _state.value.copy(error = text, isPlaying = false, isBuffering = false, reconnecting = false)
+        onFailed?.invoke(PlaybackException(text, null, PlaybackException.ERROR_CODE_TIMEOUT))
+    }
 
     private val appContext = context.applicationContext
     private var bufferMode = "large"
@@ -110,6 +176,7 @@ class PlayerHolder(context: Context) {
         val url = currentUrl; val live = _state.value.isLive
         val pos = if (live) 0L else player.currentPosition
         val old = player
+        stopWatch()
         old.stop(); old.release()
         player = build(bufferMode)
         if (url != null) play(url, live, pos)
@@ -150,9 +217,16 @@ class PlayerHolder(context: Context) {
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     _state.value = _state.value.copy(isPlaying = isPlaying, error = if (isPlaying) null else _state.value.error, reconnecting = if (isPlaying) false else _state.value.reconnecting)
-                    if (isPlaying) retries = 0
+                    // Live streams clear their strikes from the watch after a good run; VOD has no watch.
+                    if (isPlaying && !_state.value.isLive) retries = 0
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    // A live feed whose server closes the connection cleanly "ends": no error, the
+                    // last frame stays up. Treat it as a stall and reopen.
+                    if (playbackState == Player.STATE_ENDED && _state.value.isLive && currentUrl != null) {
+                        stalled("ended", "The stream ended and would not come back")
+                        return
+                    }
                     _state.value = _state.value.copy(
                         isBuffering = playbackState == Player.STATE_BUFFERING,
                         durationMs = if (duration == C.TIME_UNSET) 0 else duration,
@@ -172,15 +246,8 @@ class PlayerHolder(context: Context) {
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     TLog.w { "player error ${error.errorCodeName}: ${Redact.apply(error.message)}" }
-                    val url = currentUrl
-                    if (url != null && retries < 3 && error.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) {
-                        retries++
-                        _state.value = _state.value.copy(reconnecting = true)
-                        seekToDefaultPosition()
-                        prepare()
-                        play()
-                        return
-                    }
+                    if (error.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED && reopen("failed (${error.errorCodeName})")) return
+                    stopWatch()
                     _state.value = _state.value.copy(error = friendly(error), isPlaying = false, isBuffering = false, reconnecting = false)
                     onFailed?.invoke(error)
                 }
@@ -318,9 +385,11 @@ class PlayerHolder(context: Context) {
         player.setMediaItem(item, if (isLive || startPositionMs <= 0) C.TIME_UNSET else startPositionMs)
         player.prepare()
         player.playWhenReady = true
+        if (isLive) startWatch() else stopWatch()
     }
 
     fun stop() {
+        stopWatch()
         currentUrl = null
         RecordTee.playingUrl = null      // a recording riding this stream switches to its own download
         player.stop()
@@ -332,7 +401,15 @@ class PlayerHolder(context: Context) {
     fun duration(): Long = if (player.duration == C.TIME_UNSET) 0 else player.duration
 
     fun release() {
+        stopWatch()
         player.release()
+    }
+
+    private companion object {
+        const val TICK_MS = 2_000L
+        const val MAX_RETRIES = 3
+        /** Playing this long after a reopen clears the strike count. */
+        const val GOOD_RUN_MS = 20_000L
     }
 
     private fun friendly(e: PlaybackException): String = when (e.errorCode) {

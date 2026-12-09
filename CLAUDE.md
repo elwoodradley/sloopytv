@@ -153,6 +153,25 @@ a grabbed group.
   (raised by the `migration()` helper) makes the root show "PREPARING THE GUIDE" while a schema
   migration runs, so an index build on a million rows is never a black screen. About's guide
   line adds the database file size.
+- 0.6.48 (2026-12-08), the buddy: "when a channel freezes it's stuck; flip away and back and it's
+  fine". The player only reopened a stream on a `PlaybackException`; a feed that goes quiet with
+  the socket open sat in HANG ON until OkHttp's 30 s read timeout (or for ever if bytes trickled),
+  one whose video stopped while audio ran kept "playing" a still frame, and a server that closed
+  cleanly left the player ENDED on the last frame. Now `core/player/StallWatch` (tested) is fed a
+  tick every 2 s on live streams (`PlayerHolder.tick`, main-looper Handler, started in `play(isLive)`,
+  stopped in `stop`/`rebuild`/`release`): buffering with `playWhenReady` for 10 s, or the rendered
+  video frame count (`videoDecoderCounters`, `ensureUpdated()`; null for radio) not moving for 8 s
+  while `isPlaying`, or STATE_ENDED on a live stream → `reopen()`: `player.stop()` (prepare() is a
+  no-op unless idle, so the old path's seek+prepare would not have reopened a stalled stream),
+  `seekToDefaultPosition()`, `prepare()`, `play()`, state `reconnecting`. The error path uses the
+  same `reopen()`. Three strikes per bad run (`retries` now clears only after 20 s of playing,
+  `GOOD_RUN_MS`, so a stream that fails every few seconds really does give up), then the usual
+  `onFailed` → backup copy / Diagnosis with "The stream stopped sending". Verified on the
+  emulator with an M3U provider pointing at a local server that sends 2 MB of an MP4 then holds
+  the socket open: HANG ON SLOOPY at ~5 s, a fresh request every 14 s (4 s of picture + 10 s of
+  buffering), TLog "stream stuck buffering; reopening (n/3)", then "CAN'T PLAY · The stream
+  stopped sending" once. Found in that test: the tick must not re-post itself after `stalled()`
+  stopped the watch (`watching` flag), or "retries spent" and `onFailed` fire every 10 s.
 - Code server, 2026-12-03 (not yet deployed; wrangler is not signed in on the Mac Studio, run
   `npx wrangler@4 login` in `codes/` once, then `npx wrangler@4 deploy`): `GET /admin/toad` returns
   `months` (this month and the five before, `toad:spend:YYYY-MM`) and the admin page's Toad line
