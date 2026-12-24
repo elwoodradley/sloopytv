@@ -1,11 +1,21 @@
-# SloopyTV for the Linux desktop
+# SloopyTV desktop preview
 
-The Android TV app's own screens, view model and data layer, compiled for the desktop with
-Compose Multiplatform. Video plays through **libmpv** (FFmpeg, GPU decoding where available).
-Nothing in `app/` is edited for this build. On a machine without the Android SDK, `settings.gradle.kts`
-leaves `:app` out; with one, Android builds work as before.
+Live TV and new provider setup use desktop layouts on macOS and Linux. Other sections still use
+the TV screens. Choose TV mode to use the original live view, or Desktop to switch back.
+The Android sources are read only during the desktop build.
 
-## For people installing it
+## macOS
+
+Install mpv with `brew install mpv`. Open SloopyTV.app and choose **Try the demo** or connect a provider.
+The preview uses the system libmpv library. It is a local build without Developer ID signing or notarization.
+New profiles store the vault key in the login Keychain. App data lives in
+`~/Library/Application Support/sloopytv` and cache in `~/Library/Caches/sloopytv`.
+
+With a JDK 17 installation, run `./gradlew :desktop:createDistributable` on a Mac.
+The app is placed under `desktop/build/compose/binaries/main/app`. For local Homebrew JDK testing
+only, append `-Pcompose.desktop.packaging.checkJdkVendor=false` to override the vendor check.
+
+## Linux
 
 The only thing the computer needs is mpv:
 
@@ -22,7 +32,9 @@ The package bundles its own Java runtime.
 
 On Arch: `scripts/package-linux.sh --arch` builds and installs a real pacman package (`/opt/sloopytv`, depends on `mpv`).
 
-Keys: arrows move, Enter is OK, Escape is Back (hold it to go back to the picture), F or F11 is full screen,
+Live TV supports click to tune, right-click for channel actions, stars for favorites, and double-click for fullscreen. Cmd/Ctrl+F searches the current group. Space toggles playback. Escape exits fullscreen.
+
+In TV mode, arrows move, Enter is OK, Escape is Back (hold it to go back to the picture), F or F11 is full screen,
 + / − is volume, M is mute. The mouse works too: moving onto something focuses it, left click is OK,
 and right click is "hold OK".
 
@@ -47,11 +59,11 @@ checks can drive the app without taking the desktop's focus. All four only work 
 
 - `build.gradle.kts`: syncs `app/src/main/kotlin` into `build/shared` minus the files in
   `replacedOnDesktop`, and syncs fonts, the toad mark and `assets/` onto the classpath.
-  It makes one source rewrite: Theme.kt's `Font` import points at the desktop font loader.
+  It substitutes imports for desktop live TV, provider setup and font loading.
 - `src/main/kotlin`: desktop versions of the platform pieces, named `*Desktop.kt` (or new):
   - `player/`: `PlayerHolder`, `MpvPlayer` (JNA binding, event thread, render thread),
     `VideoSurface` (draws mpv's software-rendered frames into Compose)
-  - `data/VaultDesktop.kt`: AES-GCM, with the key in the keyring through `secret-tool`
+  - `data/VaultDesktop.kt`: AES-GCM, with the key in the keyring through `secret-tool` or the macOS Keychain
   - `data/db/SloopyDbDesktop.kt`: Room on bundled SQLite, no migrations
   - `record/RecorderDesktop.kt`: in-process recorder; bookings are re-armed at launch
   - `update/UpdaterDesktop.kt`: never offers updates (the Android release channel is left alone)
@@ -63,3 +75,11 @@ checks can drive the app without taking the desktop's focus. All four only work 
 Not on the desktop (yet): voice search (no recogniser), playing recordings stored on an SMB
 share (they record fine), the recording tee (a recording of the channel you are watching opens
 its own connection), and refresh-rate matching.
+
+
+## Verification
+
+Run `scripts/check-desktop.sh` with ffmpeg and libmpv installed. This creates a temporary
+silent test pattern and verifies channel filtering, video decoding and rendering alongside core tests.
+Without a fixture, plain Gradle tests skip the native playback test.
+The Linux preview workflow only runs on the desktop feature branch and produces a test artifact.

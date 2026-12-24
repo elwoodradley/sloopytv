@@ -55,7 +55,10 @@ internal interface LibMpv : Library {
 
         /** Null when libmpv is not installed; the UI then says how to get it. */
         val instance: LibMpv? by lazy {
-            runCatching { Native.load("mpv", LibMpv::class.java) }
+            if (com.sun.jna.Platform.isMac()) {
+                listOf("/opt/homebrew/lib/libmpv.dylib", "/usr/local/lib/libmpv.dylib", "mpv")
+                    .firstNotNullOfOrNull { runCatching { Native.load(it, LibMpv::class.java) }.getOrNull() }
+            } else runCatching { Native.load("mpv", LibMpv::class.java) }
                 .recoverCatching { Native.load("libmpv.so.2", LibMpv::class.java) }
                 .getOrNull()
         }
@@ -66,7 +69,7 @@ internal interface LibMpv : Library {
 internal interface LibC : Library {
     fun setlocale(category: Int, locale: String?): Pointer?
     companion object {
-        const val LC_NUMERIC = 1
+        val LC_NUMERIC = if (com.sun.jna.Platform.isMac()) 4 else 1
         val instance: LibC by lazy { Native.load("c", LibC::class.java) }
     }
 }

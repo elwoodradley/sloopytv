@@ -42,6 +42,14 @@ class Vault(context: Context) {
     }
 
     private fun loadKey(): SecretKey? {
+        // Isolated debug profiles must never access the user's production Keychain entry.
+        val isolated = tv.sloopy.BuildConfig.DEBUG && !System.getenv("XDG_DATA_HOME").isNullOrBlank()
+        if (com.sun.jna.Platform.isMac() && !isolated && !keyFile.exists()) {
+            val candidate = if (inKeyring.exists()) null else ByteArray(32).also { SecureRandom().nextBytes(it) }
+            val raw = MacKeychain.loadOrCreate(candidate) ?: return null
+            if (!inKeyring.exists()) inKeyring.writeText("macOS Keychain · tv.sloopy.desktop")
+            return SecretKeySpec(raw, "AES")
+        }
         if (inKeyring.exists()) {
             val b64 = Keyring.lookup() ?: run { TLog.w { "vault key is in the keyring and the keyring did not answer" }; return null }
             return SecretKeySpec(java.util.Base64.getDecoder().decode(b64.trim()), "AES")
@@ -49,7 +57,7 @@ class Vault(context: Context) {
         if (keyFile.exists()) return SecretKeySpec(java.util.Base64.getDecoder().decode(keyFile.readText().trim()), "AES")
         val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val b64 = java.util.Base64.getEncoder().encodeToString(raw)
-        if (Keyring.store(b64) && Keyring.lookup()?.trim() == b64) {
+        if (!isolated && Keyring.store(b64) && Keyring.lookup()?.trim() == b64) {
             inKeyring.writeText("SloopyTV's vault key is in the desktop keyring (service tv.sloopy, key vault.v1).\n")
         } else {
             keyFile.writeText(b64); SloopyApp.private(keyFile)
@@ -84,7 +92,7 @@ class Vault(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             cipher.doFinal(ct)
         } catch (e: AEADBadTagException) {
-            f.delete()   // written under another key: unreadable for good
+            // Keep the file intact in case the original key becomes available again.
             null
         } catch (e: Exception) {
             null

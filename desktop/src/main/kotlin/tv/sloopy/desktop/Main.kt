@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.lifecycle.ViewModelProvider
@@ -70,6 +69,7 @@ fun main() {
 
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 720.dp))
+        val desktop = remember { DesktopWindow(state) }
         var backHeld by remember { mutableStateOf(false) }
         var backTracking by remember { mutableStateOf(false) }
         fun quit() {
@@ -79,7 +79,7 @@ fun main() {
             exitApplication()
         }
         fun toggleFullscreen() {
-            state.placement = if (state.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen
+            desktop.toggleFullscreen()
         }
 
         Window(
@@ -119,16 +119,18 @@ fun main() {
             LaunchedEffect(Unit) { delay(300); window.minimumSize = java.awt.Dimension(960, 540) }
             LaunchedEffect(Unit) { TestKeys.start(window) }
             CompositionLocalProvider(LocalContext provides app, LocalViewModelStoreOwner provides owner) {
-                // The TV layout is drawn on a 16:9 canvas sized to the window; any other window shape
-                // gets black bars rather than a cropped or stretched screen.
+                // Keep the classic screens at their original aspect ratio. Desktop views fill the window.
                 BoxWithConstraints(
                     Modifier.fillMaxSize().background(Color.Black)
                         .onPointerEvent(PointerEventType.Move) { MouseMotion.lastMoveAt = System.currentTimeMillis() }
                 ) {
-                    val w = minOf(maxWidth, maxHeight * 16f / 9f)
-                    val h = w * 9f / 16f
+                    val w = if (desktop.expanded) maxWidth else minOf(maxWidth, maxHeight * 16f / 9f)
+                    val h = if (desktop.expanded) maxHeight else w * 9f / 16f
                     Box(Modifier.size(w, h).align(Alignment.Center)) {
-                        CompositionLocalProvider(LocalConfiguration provides Configuration(w.value.toInt(), h.value.toInt())) {
+                        CompositionLocalProvider(
+                            LocalDesktop provides desktop,
+                            LocalNativeDensity provides androidx.compose.ui.platform.LocalDensity.current,
+                            LocalConfiguration provides Configuration(w.value.toInt(), h.value.toInt())) {
                             SloopyTheme { SloopyRoot(vm = vm, onQuit = ::quit) }
                         }
                     }

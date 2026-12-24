@@ -31,6 +31,7 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
         data class Props(
             val playing: Boolean, val buffering: Boolean, val width: Int, val height: Int,
             val positionMs: Long, val durationMs: Long, val quality: String?, val fps: Float,
+            val tracks: List<AudioTrack>, val manual: Boolean, val volume: Int, val muted: Boolean,
         ) : Update()
         data object Ended : Update()
         data class Failed(val message: String, val detail: String) : Update()
@@ -48,13 +49,14 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
     @Volatile private var released = false
     @Volatile private var loaded = false
     @Volatile private var lastHttpError: String? = null
+    private val events = Thread(::eventLoop, "mpv-events").apply { isDaemon = true }
     private val frameSignal = Semaphore(0)
     private val updateCallback = LibMpv.UpdateCallback { frameSignal.release() }
 
     init {
         var h: Pointer? = null
         var why: String? = null
-        if (lib == null) why = "SloopyTV needs mpv to play video. Install it with your package manager (Arch: mpv · Debian/Ubuntu: libmpv2 · Fedora: mpv-libs) and start SloopyTV again."
+        if (lib == null) why = if (com.sun.jna.Platform.isMac()) "Install mpv with Homebrew (brew install mpv), then reopen SloopyTV." else "SloopyTV needs mpv to play video. Install it with your package manager (Arch: mpv · Debian/Ubuntu: libmpv2 · Fedora: mpv-libs) and start SloopyTV again."
         else {
             runCatching { LibC.instance.setlocale(LibC.LC_NUMERIC, "C") }
             h = lib.mpv_create()
@@ -86,7 +88,7 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
         handle = h
         unavailable = why
         if (h != null) {
-            Thread(::eventLoop, "mpv-events").apply { isDaemon = true }.start()
+            events.start()
             if (render != null) {
                 lib!!.mpv_render_context_set_update_callback(render!!, updateCallback, null)
                 Thread(::renderLoop, "mpv-render").apply { isDaemon = true; priority = Thread.MAX_PRIORITY - 1 }.start()
@@ -104,14 +106,48 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
         return try { p.getString(0) } finally { lib.mpv_free(p) }
     }
 
+    @Volatile private var manualAudio = false
+    private var tracks = emptyList<AudioTrack>()
+
+    fun selectAudio(id: String?) {
+        manualAudio = id != null
+        set("aid", id ?: "auto")
+    }
+
+    fun setPassthrough(enabled: Boolean) {
+        set("audio-spdif", if (enabled) "ac3,eac3,dts" else "")
+    }
+
+    fun setVolume(percent: Int) {
+        set("volume", percent.coerceIn(0, 130).toString())
+        set("mute", "no")
+    }
+
+    private fun audioTracks(): List<AudioTrack> {
+        val count = get("track-list/count")?.toIntOrNull() ?: return emptyList()
+        return (0 until count).mapNotNull { i ->
+            val path = "track-list/$i"
+            if (get("$path/type") != "audio") return@mapNotNull null
+            val id = get("$path/id") ?: return@mapNotNull null
+            val label = listOfNotNull(get("$path/lang"), get("$path/title"), get("$path/codec"),
+                get("$path/audio-channels")?.let { "$it ch" }).joinToString(" · ").ifBlank { "Track $id" }
+            AudioTrack(id, label)
+        }
+    }
+
     fun load(url: String, startMs: Long = 0) {
         if (handle == null) { onUpdate(Update.Failed(unavailable ?: "mpv is not available", "unavailable")); return }
+        selectAudio(null)
         lastHttpError = null
         loaded = false
         clearPicture()
         set("start", if (startMs > 0) "+" + "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
         set("pause", "no")
-        command("loadfile", url, "replace")
+        // File.toURI() uses file:/path. mpv expects file:///path.
+        val source = if (url.startsWith("file:/") && !url.startsWith("file://")) {
+            "file://" + url.removePrefix("file:")
+        } else url
+        command("loadfile", source, "replace")
     }
 
     fun stopPlayback() { loaded = false; command("stop"); isPlaying = false; currentPosition = 0; duration = 0 }
@@ -137,11 +173,14 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
     }
     fun toggleMute(): Boolean { val m = get("mute") != "yes"; set("mute", if (m) "yes" else "no"); return m }
 
-    fun release() {
+    @Synchronized fun release() {
         if (released) return
         released = true
         frameSignal.release()
         val h = handle ?: return
+        // A property read after mpv_wait_event can otherwise race native handle destruction.
+        lib!!.mpv_wakeup(h)
+        events.join()
         synchronized(renderLock) { render?.let { lib!!.mpv_render_context_free(it) }; render = null }
         lib!!.mpv_terminate_destroy(h)
     }
@@ -153,10 +192,11 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
         var lastProps = 0L
         while (!released) {
             val ev = lib!!.mpv_wait_event(h, 0.25)
+            if (released) return
             when (ev.getInt(0)) {
                 LibMpv.EVENT_SHUTDOWN -> return
                 LibMpv.EVENT_LOG_MESSAGE -> ev.getPointer(16)?.let { onLog(it) }
-                LibMpv.EVENT_FILE_LOADED -> loaded = true
+                LibMpv.EVENT_FILE_LOADED -> { tracks = audioTracks(); loaded = true }
                 LibMpv.EVENT_END_FILE -> {
                     val data = ev.getPointer(16)
                     val reason = data?.getInt(0) ?: -1
@@ -207,7 +247,12 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
         duration = ((get("duration")?.toDoubleOrNull() ?: 0.0) * 1000).toLong()
         isPlaying = playing
         val fps = (get("container-fps") ?: get("estimated-vf-fps"))?.toFloatOrNull() ?: 0f
-        onUpdate(Update.Props(playing, buffering, w, hgt, currentPosition, duration, if (loaded) describe(hgt, fps) else null, fps))
+        if (loaded) {
+            val selected = get("aid")
+            tracks = tracks.map { it.copy(selected = it.id == selected) }
+        }
+        onUpdate(Update.Props(playing, buffering, w, hgt, currentPosition, duration, if (loaded) describe(hgt, fps) else null, fps,
+            if (loaded) tracks else emptyList(), manualAudio, get("volume")?.toDoubleOrNull()?.toInt() ?: 100, get("mute") == "yes"))
     }
 
     private fun describe(h: Int, fps: Float): String? {

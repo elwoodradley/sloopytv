@@ -1,8 +1,8 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
-// SloopyTV for the Linux desktop.
+// SloopyTV for macOS and Linux.
 //
-// The screens, view model and data layer are the Android app's own source files, compiled here
+// The classic screens, view model and data layer are the Android app's own source files, compiled here
 // unchanged (see `shared` below). What cannot run off Android is replaced:
 //   src/main/kotlin/tv/sloopy/...   desktop versions of the platform pieces (player on libmpv,
 //                                   vault on the desktop keyring, database, storage, recorder)
@@ -18,7 +18,7 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val appVersion = "0.6.45"
+val appVersion = "0.6.49"
 
 kotlin {
     jvmToolchain(17)
@@ -52,8 +52,17 @@ val replacedOnDesktop = listOf(
 // The Android sources, copied as they are into build/ minus the replaced files. A copy rather than
 // a second source root so the exclusions cannot also hide a desktop file of the same name.
 val shared by tasks.registering(Sync::class) {
+    inputs.file(project.buildFile)
     from(rootProject.file("app/src/main/kotlin")) { exclude(replacedOnDesktop) }
-    // The one rewrite: Theme.kt's `Font(R.font.x, ...)` must reach the desktop loader in
+    // Keep the TV graph, launch checks and prompts. Only the desktop uses these destinations.
+    filesMatching("tv/sloopy/ui/SloopyRoot.kt") {
+        filter { line -> when (line) {
+            "import tv.sloopy.ui.live.LiveScreen" -> "import tv.sloopy.desktop.LiveScreen"
+            "import tv.sloopy.ui.settings.ProviderScreen" -> "import tv.sloopy.desktop.ProviderScreen"
+            else -> line
+        } }
+    }
+    // Theme.kt's `Font(R.font.x, ...)` must reach the desktop loader in
     // shims/tv/sloopy/ui/theme/FontRes.kt, not Compose's resource-id Font, which desktop cannot load.
     filesMatching("tv/sloopy/ui/theme/Theme.kt") {
         filter { line -> if (line == "import androidx.compose.ui.text.font.Font") "import tv.sloopy.ui.theme.Font" else line }
@@ -88,6 +97,9 @@ dependencies {
 
     implementation(compose.desktop.currentOs)
     implementation(compose.foundation)
+    implementation(compose.material)
+    implementation(compose.materialIconsExtended)
+    testImplementation(kotlin("test"))
     implementation(compose.ui)
     implementation(compose.runtime)
     implementation(libs.jb.navigation.compose)
@@ -113,14 +125,21 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "tv.sloopy.desktop.MainKt"
-        jvmArgs += listOf("-Xmx1g", "-Dskiko.renderApi=OPENGL", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        jvmArgs += listOf("-Xmx1g")
+        if (System.getProperty("os.name").startsWith("Linux")) jvmArgs += listOf("-Dskiko.renderApi=OPENGL", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
         nativeDistributions {
-            targetFormats(TargetFormat.Deb, TargetFormat.Rpm)
-            packageName = "sloopytv"
+            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
+            packageName = if (System.getProperty("os.name").startsWith("Mac")) "SloopyTV" else "sloopytv"
             packageVersion = appVersion
             description = "SloopyTV: an IPTV player for Xtream Codes and M3U"
             vendor = "SloopyTV"
             modules("java.sql", "java.naming", "jdk.unsupported", "java.management", "jdk.crypto.ec")
+            macOS {
+                iconFile.set(project.file("packaging/sloopytv.icns"))
+                bundleID = "tv.sloopy.desktop"
+                // Apple requires a positive first component for CFBundleShortVersionString.
+                packageVersion = "1." + appVersion.substringAfter('.')
+            }
             linux {
                 iconFile.set(project.file("packaging/sloopytv.png"))
                 packageName = "sloopytv"

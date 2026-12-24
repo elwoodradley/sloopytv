@@ -7,7 +7,13 @@ import tv.sloopy.TLog
 import tv.sloopy.core.Redact
 import tv.sloopy.data.AndroidHttp
 
+data class AudioTrack(val id: String, val label: String, val selected: Boolean = false, val supported: Boolean = true)
+
 data class PlayerState(
+    val audioTracks: List<AudioTrack> = emptyList(),
+    val audioManual: Boolean = false,
+    val volume: Int = 100,
+    val muted: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val reconnecting: Boolean = false,
@@ -50,7 +56,10 @@ class PlayerHolder(@Suppress("UNUSED_PARAMETER") context: Context) {
         onUpdate = { update -> onPlayerUpdate(update) },
     )
 
-    /** Seconds of stream kept ahead: small for quick starts, large for shaky connections. */
+    fun setPassthrough(enabled: Boolean) = player.setPassthrough(enabled)
+    fun selectAudio(id: String) = player.selectAudio(id)
+    fun audioAuto() = player.selectAudio(null)
+
     fun setBuffer(mode: String) = player.setBuffer(mode)
 
     private fun onPlayerUpdate(u: MpvPlayer.Update) {
@@ -59,7 +68,7 @@ class PlayerHolder(@Suppress("UNUSED_PARAMETER") context: Context) {
                 val s = _state.value
                 if (u.playing && !s.isPlaying) retries = 0
                 _state.value = s.copy(
-                    isPlaying = u.playing,
+                    isPlaying = u.playing, audioTracks = u.tracks, audioManual = u.manual, volume = u.volume, muted = u.muted,
                     isBuffering = u.buffering,
                     reconnecting = if (u.playing) false else s.reconnecting,
                     error = if (u.playing) null else s.error,
