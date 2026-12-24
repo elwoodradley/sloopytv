@@ -9,6 +9,14 @@ import tv.sloopy.data.Demo
 import tv.sloopy.player.MpvPlayer
 
 class DesktopTest {
+    @Test fun guideClicksUseScrolledTimelineOnlyAfterChannelColumn() {
+        val start = 10000L
+        // At 2x density, a 300 dp channel column spans 600 pixels.
+        assertNull(guideEpoch(599.9f, 600, 900, start, .5f))
+        assertEquals(start + 1800, guideEpoch(600f, 600, 900, start, .5f))
+        assertEquals(start + 3600, guideEpoch(1500f, 600, 900, start, .5f))
+    }
+
     @Test fun searchStaysInsideSelectedGroup() {
         val visible = Demo.channels().take(2)
         assertSame(visible, filterChannels(visible, " "))

@@ -62,6 +62,36 @@ val shared by tasks.registering(Sync::class) {
             else -> line
         } }
     }
+    // The guide paints its timeline on a Canvas. Attach desktop input to the generated
+    // row, reusing the same selection and menu callbacks as the keyboard.
+    filesMatching("tv/sloopy/ui/guide/GuideScreen.kt") {
+        filter { line -> when (line.trim()) {
+            // A desktop resize (including the first layout after live TV) changes pixels per second.
+            "var scrolledToNow by remember { mutableStateOf(false) }" -> line.replace("remember {", "remember(nowPx) {")
+            "private fun GuideRow(" -> "$line modifier: Modifier,"
+            "GuideRow(" -> """$line modifier = tv.sloopy.desktop.guideRowInput(
+                c.name, CHANNEL_COL, hScroll, winStart, pxPerSec
+            ) { epoch, menu ->
+                if (grabbed == null && !quit && !vm.modalUp) {
+                    hoverGroup = null
+                    cursorRow = i
+                    cursorEpoch = epoch ?: nowEpoch
+                    val programme = epoch?.let { cellAt(progs, it) }
+                    if (menu) cellMenu = c to programme else select(c, programme)
+                }
+            },"""
+            "Row(Modifier.fillMaxWidth().height(ROW_H)) {" -> line.replace("Row(Modifier", "Row(modifier")
+            "if (id != groupNow) { pendingGroup = true; vm.selectGroup(id) }" -> "hoverGroup = null; $line"
+            "Box(Modifier.width(CHANNEL_COL).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {" ->
+                line.replace("Box(Modifier", "Box(tv.sloopy.desktop.groupHeader { setRail(Rail.GROUPS) }")
+            else -> if (line.contains("LaunchedEffect(hScroll.maxValue)")) {
+                line.replace("LaunchedEffect(hScroll.maxValue)", "LaunchedEffect(hScroll.maxValue, nowPx)")
+            } else if (line.contains("Groups · Left or Back to change")) {
+                line.replace("Groups · Left or Back to change", "Groups · Click to select")
+                    .replace("Groups · hold OK for more · Menu sorts", "Groups · Right-click for more")
+            } else line
+        } }
+    }
     // Theme.kt's `Font(R.font.x, ...)` must reach the desktop loader in
     // shims/tv/sloopy/ui/theme/FontRes.kt, not Compose's resource-id Font, which desktop cannot load.
     filesMatching("tv/sloopy/ui/theme/Theme.kt") {
