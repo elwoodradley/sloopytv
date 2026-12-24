@@ -1,11 +1,16 @@
 # SloopyTV desktop preview
 
-## Desktop preview 0.6.50
+## Desktop preview 0.6.51
 
 Click the group name above the channel list, choose a group, then click a channel to watch.
 In the guide, click a group on the left to see its channels immediately. Click a channel or a
 current show to watch. Right-click a show for details and recording options. Click a future
 show to set a reminder or schedule a recording. Drag the timeline to browse later hours.
+
+Use the circular arrow in the guide toolbar to refresh listings immediately. The status row
+shows the last successful guide download, progress or an error. If the provider has no
+full guide file, Xtream listings can still arrive channel by channel. For M3U, configure
+a guide URL in the provider settings.
 
 Drag the vertical dividers to resize navigation and the channel list. Use the sidebar buttons
 to hide or restore them. The desktop remembers your layout. Use the player menu to rewind

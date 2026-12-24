@@ -23,6 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
+import tv.sloopy.data.channelEpgKey
 import tv.sloopy.data.RefreshState
 import tv.sloopy.data.db.ChannelEntity
 import tv.sloopy.ui.*
@@ -248,7 +249,7 @@ private fun ChannelBrowser(vm: SloopyViewModel, channels: List<ChannelEntity>, c
                             ChannelLogo(c.logo, c.name, 30.dp)
                             Column(Modifier.weight(1f).padding(start = 9.dp)) {
                                 Label(c.name, 14, if (playing) S.amber else S.text, true)
-                                now[c.epgId]?.let { show ->
+                                now[channelEpgKey(c)]?.let { show ->
                                     Label(show.title, 12, S.textSoft, modifier = Modifier.padding(top = 2.dp))
                                     val fraction = (timestamp - show.startEpoch).toFloat() / (show.stopEpoch - show.startEpoch).coerceAtLeast(1)
                                     LinearProgressIndicator(fraction.coerceIn(0f, 1f), Modifier.padding(top = 5.dp).fillMaxWidth().height(2.dp),

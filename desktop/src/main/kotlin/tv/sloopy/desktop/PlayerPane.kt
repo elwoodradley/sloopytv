@@ -14,6 +14,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import tv.sloopy.data.channelEpgKey
 import tv.sloopy.data.db.ChannelEntity
 import tv.sloopy.data.db.ProgrammeEntity
 import tv.sloopy.player.VideoSurface
@@ -133,8 +134,9 @@ private fun Programme(vm: SloopyViewModel, channel: ChannelEntity?, quality: Str
     var now by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
     var schedule by remember(channel) { mutableStateOf(emptyList<ProgrammeEntity>()) }
     val refresh by vm.refreshState.collectAsState()
-    LaunchedEffect(channel, refresh) {
-        val epg = channel?.epgId ?: return@LaunchedEffect
+    LaunchedEffect(channel, refresh is tv.sloopy.data.RefreshState.Done) {
+        channel ?: return@LaunchedEffect
+        val epg = channelEpgKey(channel)
         while (true) {
             now = System.currentTimeMillis() / 1000
             schedule = runCatching { vm.catalog.nowAndNext(channel.providerId, epg, now) }.getOrDefault(emptyList())

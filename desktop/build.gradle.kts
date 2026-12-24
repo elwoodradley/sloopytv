@@ -18,7 +18,7 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val appVersion = "0.6.50"
+val appVersion = "0.6.51"
 val portableLinux = providers.gradleProperty("portableLinux").isPresent
 
 kotlin {
@@ -55,6 +55,49 @@ val replacedOnDesktop = listOf(
 val shared by tasks.registering(Sync::class) {
     inputs.file(project.buildFile)
     from(rootProject.file("app/src/main/kotlin")) { exclude(replacedOnDesktop) }
+    // Desktop Room's blocking calls run in a separate coroutine. The fallback insert must
+    // inherit the transaction that just deleted the old rows, or it waits on its own writer.
+    filesMatching("tv/sloopy/data/db/Dao.kt") {
+        filter { line ->
+            if (line.trim() == "fun insertBatchBlocking(list: List<ProgrammeEntity>)")
+                """$line
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertProgrammes(list: List<ProgrammeEntity>)"""
+            else line
+        }
+    }
+    filesMatching("tv/sloopy/data/Catalog.kt") {
+        filter { line -> when {
+            line.contains("db.programmes().insertBatchBlocking(list.map") ->
+                line.replace("insertBatchBlocking", "insertProgrammes")
+            line.trim().startsWith("suspend fun refreshEpg(") -> """
+    private val guideLock = Mutex()
+    ${line.substringBefore(" = withContext").trim()} = guideLock.withLock {
+        desktopGuideRefresh(record, db, _refresh) { importGuide(record, force, minIntervalMs) }
+    }
+    ${line.replace("suspend fun refreshEpg(", "private suspend fun importGuide(").trim()}"""
+            line.trim() == "importXmltv(record.id, newGen, url)" ->
+                """$line.takeIf { it > 0 } ?: throw IOException("No listings in the guide for the current date range")"""
+            line.contains("private val gens = HashMap") -> line.replace("HashMap", "java.util.concurrent.ConcurrentHashMap")
+            else -> line
+        } }
+    }
+    filesMatching("tv/sloopy/ui/SloopyViewModel.kt") {
+        filter { line -> when {
+            line.contains("fun refreshEpgNow()") -> line.replace("refreshEpgNow()", "refreshEpgNow(force: Boolean = false)")
+            line.contains("catalog.refreshEpg(p, minIntervalMs") -> line.replace("p, minIntervalMs", "p, force, minIntervalMs")
+            line.contains("runCatching { catalog.refreshEpg(p, force) }") ->
+                """$line
+            .onSuccess { _epgError.value = null }
+            .onFailure { _epgError.value = TLog.userMessage(it) }"""
+            line.contains("val ids = visibleChannels.value.mapNotNull { it.epgId }") ->
+                line.replace("mapNotNull { it.epgId }", "map { tv.sloopy.data.channelEpgKey(it) }")
+            line.contains("dropGuides(); kickSweep()") -> line.replace("dropGuides();", "dropGuides(); restartNowPlaying();")
+            line.contains("val got = runCatching { catalog.programmesManyDirect") ->
+                "$line\n                if (!kotlinx.coroutines.currentCoroutineContext().isActive) return"
+            else -> line
+        } }
+    }
     // Keep launch checks and global prompts shared. Desktop owns its destination graph.
     filesMatching("tv/sloopy/ui/SloopyRoot.kt") {
         filter { line -> line.replace("else SloopyNav(vm,", "else tv.sloopy.desktop.DesktopNav(vm,") }

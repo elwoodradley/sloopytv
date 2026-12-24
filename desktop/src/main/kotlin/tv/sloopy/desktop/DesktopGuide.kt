@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import tv.sloopy.data.RefreshState
 import tv.sloopy.data.channelEpgKey
 import tv.sloopy.data.db.ChannelEntity
 import tv.sloopy.data.db.ProgrammeEntity
@@ -59,7 +60,9 @@ internal fun DesktopGuide(vm: SloopyViewModel, go: (String) -> Unit, home: () ->
     val favorites by vm.favouriteIds.collectAsState()
     val guide by vm.groupGuide.collectAsState()
     val now = clockSeconds()
-    val start = remember { vm.guideWindowStart(now) }
+    val refresh by vm.refreshState.collectAsState()
+    val finished = refresh as? RefreshState.Done
+    var start by remember { mutableLongStateOf(vm.guideWindowStart(now)) }
     val slots = ((GUIDE_HOURS_BACK + GUIDE_HOURS_FWD) * 2).toInt()
     val end = start + slots * 1800L
     val list = rememberLazyListState()
@@ -96,6 +99,11 @@ internal fun DesktopGuide(vm: SloopyViewModel, go: (String) -> Unit, home: () ->
         Action(Icons.Outlined.ChevronLeft, "One hour earlier") { scope.launch { scroll.scrollBy(-2f * slotWidth * scale) } }
         Action(Icons.Outlined.MyLocation, "Now", true, true) { jump(now - 900) }
         Action(Icons.Outlined.ChevronRight, "One hour later") { scope.launch { scroll.scrollBy(2f * slotWidth * scale) } }
+        if (refresh is RefreshState.Running) {
+            CircularProgressIndicator(Modifier.padding(10.dp).size(18.dp), color = S.amber, strokeWidth = 2.dp)
+        } else {
+            Action(Icons.Outlined.Refresh, "Refresh guide") { vm.refreshEpgNow(force = true) }
+        }
         Action(Icons.Outlined.DensitySmall, "Compact rows", desktop.compact) { desktop.compact = !desktop.compact }
         Action(Icons.Outlined.PictureInPicture, "Preview", preview) { preview = !preview }
         Action(Icons.Outlined.Tv, "Classic guide") { go("guide-tv") }
@@ -106,16 +114,33 @@ internal fun DesktopGuide(vm: SloopyViewModel, go: (String) -> Unit, home: () ->
         val channelWidth = 218.dp
         val first by remember { derivedStateOf { list.firstVisibleItemIndex / 15 } }
         val hour by remember(unit) { derivedStateOf { (scroll.value / unit / 3600).toLong() } }
-        LaunchedEffect(slotPx) { scroll.scrollTo(((now - start - 900) * unit).toInt()) }
+        // Keep following the clock while at Now. Preserve the time being browsed otherwise.
+        var previousTick by remember(slotPx) { mutableStateOf<Long?>(null) }
+        LaunchedEffect(now, slotPx) {
+            if (scroll.isScrollInProgress) return@LaunchedEffect
+            val origin = vm.guideWindowStart(now)
+            val left = start + (scroll.value / unit).toLong()
+            val previous = previousTick
+            val follow = previous == null || kotlin.math.abs(left - (previous - 900)) < 30
+            if (follow || origin != start) {
+                start = origin
+                val target = if (follow) now - 900 else left
+                scroll.scrollTo(((target - origin) * unit).toInt().coerceAtLeast(0))
+            }
+            previousTick = now
+        }
         LaunchedEffect(group, channels.isEmpty()) {
             val playing = channels.indexOfFirst { it.id == current?.id }
             list.scrollToItem((playing - 2).coerceAtLeast(0))
         }
-        LaunchedEffect(channels, group, first, hour) {
+        LaunchedEffect(channels, group, first, hour, start, finished, guide?.key) {
             val t = start + hour * 3600
             vm.ensureGuide(group, channels, first * 15 - 15, first * 15 + 90,
                 maxOf(start, t - 3600), minOf(end, t + 8 * 3600), first * 15 + 8)
         }
+        LaunchedEffect(group, first) { vm.kickSweep() }
+        LaunchedEffect(finished) { hover = null }
+        GuideStatus(vm, refresh)
         fun watch(c: ChannelEntity) { vm.watchLive(c); home() }
         if (preview) {
             Row(Modifier.fillMaxWidth().height(136.dp).padding(horizontal = 20.dp, vertical = 10.dp),
@@ -226,6 +251,32 @@ internal fun DesktopGuide(vm: SloopyViewModel, go: (String) -> Unit, home: () ->
             }
         }
         selected?.let { (c, p) -> ShowActions(vm, c, p, { selected = null }, home) }
+    }
+}
+
+@Composable
+private fun GuideStatus(vm: SloopyViewModel, refresh: RefreshState) {
+    val provider by vm.active.collectAsState()
+    val storage by vm.catalog.spaceNote.collectAsState()
+    val sweep by vm.sweepProgress.collectAsState()
+    val interval by vm.epgIntervalHours.collectAsState()
+    val updated by produceState(0L, provider?.id, refresh is RefreshState.Done) {
+        value = provider?.let { vm.prefs.refreshedAt(it.id, "epg") } ?: 0L
+    }
+    val status = when (refresh) {
+        is RefreshState.Running -> if (refresh.step == "Guide")
+            "Updating guide…" + if (refresh.count > 0) "   ${refresh.count} listings" else ""
+            else "Refreshing provider · ${refresh.step}"
+        is RefreshState.Failed -> "Refresh failed · " + refresh.message
+        else -> storage ?: if (updated > 0) "Guide updated ${TimeFmt.dateTime(updated)}   ·   Every $interval h"
+            else "Waiting for guide listings"
+    }
+    val progress = sweep?.let { (done, count) -> "Checking individual channels   $done / $count" }
+    Row(Modifier.fillMaxWidth().background(S.surface2).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Label(status, 13, if (refresh is RefreshState.Failed || storage != null) S.amber else S.textSoft,
+            modifier = Modifier.weight(1f), lines = 2)
+        if (progress != null) Label(progress, 13, S.textSoft)
     }
 }
 

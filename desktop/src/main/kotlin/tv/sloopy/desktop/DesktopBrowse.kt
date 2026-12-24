@@ -19,6 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.*
+import tv.sloopy.data.channelEpgKey
 import tv.sloopy.data.db.*
 import tv.sloopy.ui.SloopyViewModel
 import tv.sloopy.ui.common.TimeFmt
@@ -59,6 +60,7 @@ internal fun DesktopSearch(vm: SloopyViewModel, back: () -> Unit, home: () -> Un
     val channels by vm.channels.collectAsState()
     val profile by vm.activeProfile.collectAsState()
     val recordings by vm.recordings.collectAsState()
+    val refresh by vm.refreshState.collectAsState()
     val locks by vm.lockedGroups.collectAsState()
     val unlocked by vm.unlockedSession.collectAsState()
     val hidden by vm.hiddenGroups.collectAsState()
@@ -69,7 +71,7 @@ internal fun DesktopSearch(vm: SloopyViewModel, back: () -> Unit, home: () -> Un
     var status by remember { mutableStateOf("") }
     val query = text.trim()
     val now = clockSeconds()
-    LaunchedEffect(provider?.id, query, channels, profile, recordings, locks, unlocked, hidden, disabled, now / 60) {
+    LaunchedEffect(provider?.id, query, channels, profile, recordings, locks, unlocked, hidden, disabled, now / 60, refresh is tv.sloopy.data.RefreshState.Done) {
         results = emptyList()
         vm.lastSearch = text
         val id = provider?.id ?: return@LaunchedEffect
@@ -79,7 +81,7 @@ internal fun DesktopSearch(vm: SloopyViewModel, back: () -> Unit, home: () -> Un
         try {
             val matches = withContext(Dispatchers.Default) {
                 val visible = vm.collapse(channels.filter { vm.permitted(it) })
-                val byGuide = visible.filter { it.epgId != null }.associateBy { it.epgId }
+                val byGuide = visible.associateBy(::channelEpgKey)
                 val db = vm.graph.db
                 buildList {
                     filterChannels(visible, query).take(50).forEach { c ->
