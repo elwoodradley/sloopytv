@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,9 +70,13 @@ fun main() {
     if (tv.sloopy.BuildConfig.DEBUG && System.getenv("SLOOPY_TEST_DEMO") == "1" && app.graph.providers.providers.value.isEmpty()) vm.addDemo()
     val icon = runCatching { BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(SloopyApp::class.java.getResourceAsStream("/sloopytv.png")!!.readBytes()).toComposeImageBitmap()) }.getOrNull()
 
+    val layout = LayoutStore(java.io.File(app.filesDir, "window.properties"))
     application {
-        val state = rememberWindowState(size = DpSize(1280.dp, 720.dp))
-        val desktop = remember { DesktopWindow(state) }
+        val desktop = rememberDesktop(layout)
+        val state = desktop.state
+        LaunchedEffect(desktop.rewind) { vm.player.player.rewindBuffer(desktop.rewind) }
+        LaunchedEffect(Unit) { if (!desktop.hardware) vm.player.player.hardware(false) }
+        var confirmExit by remember { mutableStateOf(false) }
         var backHeld by remember { mutableStateOf(false) }
         var backTracking by remember { mutableStateOf(false) }
         fun quit() {
@@ -82,8 +89,16 @@ fun main() {
             desktop.toggleFullscreen()
         }
 
+        fun requestQuit() {
+            if (tv.sloopy.record.Recorder.hasPending()) {
+                desktop.mini = false
+                confirmExit = true
+            } else quit()
+        }
+        MiniPlayer(desktop, vm)
         Window(
-            onCloseRequest = ::quit,
+            visible = !desktop.mini,
+            onCloseRequest = ::requestQuit,
             title = "SloopyTV",
             icon = icon,
             state = state,
@@ -91,6 +106,8 @@ fun main() {
                 KeyRepeat.track(ev)
                 if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Escape || ev.key == Key.Back) && KeyRepeat.repeatCount(ev.nativeKeyEvent) == 0) backTracking = false
                 when {
+                    ev.type == KeyEventType.KeyDown && ev.key == Key.K && (ev.isMetaPressed || ev.isCtrlPressed)
+                        && !vm.locked.value && !vm.modalUp && vm.active.value != null -> { desktop.search = true; true }
                     // Holding Back (Escape) returns to the picture from anywhere, as on the TV.
                     ev.key == Key.Escape && ev.type == KeyEventType.KeyDown && KeyRepeat.repeatCount(ev.nativeKeyEvent) > 0 -> {
                         if (!backHeld) { backHeld = true; vm.goHome() }; true
@@ -118,6 +135,18 @@ fun main() {
         ) {
             LaunchedEffect(Unit) { delay(300); window.minimumSize = java.awt.Dimension(960, 540) }
             LaunchedEffect(Unit) { TestKeys.start(window) }
+            if (confirmExit) androidx.compose.ui.window.DialogWindow(onCloseRequest = { confirmExit = false },
+                title = "Recordings", resizable = false,
+                state = androidx.compose.ui.window.rememberDialogState(size = DpSize(430.dp, 180.dp))) {
+                androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(tv.sloopy.ui.theme.Sloopy.surface).padding(20.dp)) {
+                    Label("Quit SloopyTV?", 20, bold = true)
+                    Label("Quitting stops active recordings. Scheduled recordings need SloopyTV open to start.", lines = 3)
+                    androidx.compose.foundation.layout.Row {
+                        androidx.compose.material.TextButton({ confirmExit = false }) { Label("Keep open") }
+                        androidx.compose.material.TextButton({ confirmExit = false; quit() }) { Label("Quit anyway") }
+                    }
+                }
+            }
             CompositionLocalProvider(LocalContext provides app, LocalViewModelStoreOwner provides owner) {
                 // Keep the classic screens at their original aspect ratio. Desktop views fill the window.
                 BoxWithConstraints(
@@ -131,7 +160,7 @@ fun main() {
                             LocalDesktop provides desktop,
                             LocalNativeDensity provides androidx.compose.ui.platform.LocalDensity.current,
                             LocalConfiguration provides Configuration(w.value.toInt(), h.value.toInt())) {
-                            SloopyTheme { SloopyRoot(vm = vm, onQuit = ::quit) }
+                            SloopyTheme { SloopyRoot(vm = vm, onQuit = ::requestQuit) }
                         }
                     }
                 }

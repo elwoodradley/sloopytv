@@ -26,19 +26,31 @@ internal fun togglePlay(vm: SloopyViewModel) {
     if (player.isPlaying) player.pause() else player.play()
 }
 
+internal fun previousChannel(vm: SloopyViewModel) {
+    val current = vm.currentChannel.value
+    val previous = vm.recentChannels.value.firstOrNull {
+        it.id != current?.id && vm.permitted(it)
+    }
+    if (previous != null) vm.tune(previous) else vm.toast("No previous channel")
+}
+
 @Composable
 internal fun PlayerPane(vm: SloopyViewModel, current: ChannelEntity?, go: (String) -> Unit) {
     val desktop = LocalDesktop.current
     val player = vm.player.player
     val state by vm.player.state.collectAsState()
     val focus = LocalFocusManager.current
+    val channels by vm.visibleChannels.collectAsState()
+    var confirmRecord by remember(current) { mutableStateOf(false) }
+    if (confirmRecord && current != null) ShowActions(vm, current, null, { confirmRecord = false }) {}
+    var options by remember { mutableStateOf(false) }
     var motion by remember { mutableStateOf(0L) }
     var controls by remember { mutableStateOf(true) }
     var audio by remember(current, state.audioTracks.isEmpty()) { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(motion, desktop.fullscreen, audio, drag != null) {
+    LaunchedEffect(motion, desktop.cinema, audio, options, drag != null) {
         controls = true
-        if (desktop.fullscreen && !audio && drag == null) { delay(2800); controls = false }
+        if (desktop.cinema && !audio && !options && drag == null) { delay(2800); controls = false }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)
         .onPointerEvent(PointerEventType.Move) { motion = System.currentTimeMillis() / 250 }) {
@@ -58,25 +70,29 @@ internal fun PlayerPane(vm: SloopyViewModel, current: ChannelEntity?, go: (Strin
                     current == null -> Label("Choose a channel to watch", 18, S.textSoft)
                 }
             }
-            if (!desktop.fullscreen) {
+            if (!desktop.cinema) {
                 Spacer(Modifier.height(50.dp))
                 Programme(vm, current, state.quality, go)
             }
         }
         if (controls) {
-            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = if (desktop.fullscreen) 0.dp else 116.dp)
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = if (desktop.cinema) 0.dp else 116.dp)
                 .fillMaxWidth().height(50.dp).background(S.surface).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                if (channels.isNotEmpty()) Action(Icons.Outlined.SkipPrevious, "Previous channel") { vm.step(-1) }
                 Action(if (state.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     if (state.isPlaying) "Pause" else "Play") { togglePlay(vm) }
+                if (channels.isNotEmpty()) Action(Icons.Outlined.SkipNext, "Next channel") { vm.step(1) }
                 Action(if (state.muted || state.volume == 0) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                     if (state.muted) "Unmute" else "Mute") { player.toggleMute() }
-                Slider(drag ?: if (state.muted) 0f else state.volume.toFloat(),
-                    { drag = it; player.setVolume(it.toInt()) }, Modifier.width(108.dp), valueRange = 0f..130f,
-                    onValueChangeFinished = { drag = null })
-                Spacer(Modifier.weight(1f))
+                Box(Modifier.weight(1f)) {
+                    Slider(drag ?: if (state.muted) 0f else state.volume.toFloat(),
+                        { drag = it; player.setVolume(it.toInt()) }, Modifier.widthIn(max = 140.dp), valueRange = 0f..130f,
+                        onValueChangeFinished = { drag = null })
+                }
+                Spacer(Modifier.width(4.dp))
                 current?.let { c ->
-                    Action(Icons.Outlined.FiberManualRecord, "Record now") { vm.recordNow(c) }
+                    Action(Icons.Outlined.FiberManualRecord, "Record now") { confirmRecord = true }
                 }
                 if (state.audioTracks.isNotEmpty()) Box {
                     Action(Icons.Outlined.GraphicEq, "Audio track") { audio = true }
@@ -91,6 +107,20 @@ internal fun PlayerPane(vm: SloopyViewModel, current: ChannelEntity?, go: (Strin
                         }
                     }
                 }
+                Box {
+                    Action(Icons.Outlined.MoreHoriz, "Player options") { options = true }
+                    DropdownMenu(options, { options = false }) {
+                        DropdownMenuItem({ options = false; if (!player.jumpInCache(-10)) vm.toast("No rewind available yet") }) { Label("Rewind 10 seconds") }
+                        DropdownMenuItem({ options = false; if (!player.jumpInCache(null)) vm.toast("No live buffer available") }) { Label("Go to live edge") }
+                        DropdownMenuItem({ options = false; previousChannel(vm) }) { Label("Last channel     L") }
+                        DropdownMenuItem({ options = false; desktop.mini = true }) { Label("Mini player     P") }
+                        DropdownMenuItem({ options = false; go("settings") }) { Label("Playback settings") }
+                        PictureOptions(vm) { options = false }
+                    }
+                }
+                if (!desktop.fullscreen) Action(Icons.Outlined.PictureInPicture, "Mini player (P)") { desktop.mini = true }
+                if (!desktop.fullscreen) Action(if (desktop.theater) Icons.AutoMirrored.Outlined.ViewSidebar else Icons.Outlined.Crop169,
+                    if (desktop.theater) "Exit theater (T)" else "Theater (T)") { desktop.theater = !desktop.theater }
                 Action(if (desktop.fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                     if (desktop.fullscreen) "Exit fullscreen" else "Fullscreen") { desktop.toggleFullscreen() }
             }

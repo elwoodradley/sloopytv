@@ -40,10 +40,14 @@ object Recorder {
         return File(videos ?: (System.getProperty("user.home") + "/Videos"), "SloopyTV")
     }
 
+    fun hasPending(): Boolean = synchronized(jobs) { jobs.values.any { it.isActive } || timers.values.any { it.isActive } }
+
     fun start(context: Context, id: Long) = synchronized(jobs) {
         if (jobs[id]?.isActive == true) return@synchronized
         timers.remove(id)?.cancel()
-        jobs[id] = scope.launch { record(context, id); synchronized(jobs) { jobs.remove(id) } }
+        val job = scope.launch { record(context, id) }
+        jobs[id] = job
+        job.invokeOnCompletion { synchronized(jobs) { jobs.remove(id, job) } }
     }
 
     fun stop(context: Context, id: Long) = synchronized(jobs) { jobs[id]?.cancel(); Unit }
@@ -52,8 +56,9 @@ object Recorder {
         timers.remove(id)?.cancel()
         timers[id] = scope.launch {
             delay((startEpoch * 1000 - LEAD_MS - System.currentTimeMillis()).coerceAtLeast(0))
-            synchronized(jobs) { timers.remove(id) }
-            start(context, id)
+            synchronized(jobs) {
+                if (timers.remove(id, coroutineContext[Job])) start(context, id)
+            }
         }
     }
 
@@ -137,7 +142,10 @@ object Recorder {
                     }
                 }
             }
-            dao.upsert(r.copy(status = "done", uri = u.toString(), bytes = bytes))
+            if (bytes == 0L) throw java.io.IOException("The stream ended without sending any video")
+            val partial = System.currentTimeMillis() / 1000 < r.stopEpoch - 5
+            dao.upsert(r.copy(status = "done", uri = u.toString(), bytes = bytes,
+                error = if (partial) "Partial recording. The stream ended early." else null))
         } catch (e: kotlinx.coroutines.CancellationException) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 dao.upsert(r.copy(status = if (bytes > 0) "done" else "failed", uri = uri?.toString(), bytes = bytes, error = if (bytes > 0) null else "Stopped"))

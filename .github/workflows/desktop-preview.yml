@@ -15,11 +15,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: sudo apt-get update && sudo apt-get install -y libmpv2 ffmpeg xvfb
+      - run: sudo apt-get update && sudo apt-get install -y libmpv2 ffmpeg xvfb xdotool
       - run: xvfb-run -a scripts/check-desktop.sh
       - run: scripts/package-linux.sh
+      - run: ./gradlew :desktop:linuxPortable -PportableLinux
+      - name: Verify both launchers with empty local profiles
+        run: |
+          for archive in dist/sloopytv-*-linux-x86_64*.tar.gz; do
+            stage=$(mktemp -d)
+            tar -xzf "$archive" -C "$stage" --strip-components=1
+            XDG_DATA_HOME="$stage/data" XDG_CACHE_HOME="$stage/cache" SLOOPY_RENDER_API=SOFTWARE xvfb-run -a bash -ec '
+              "$1/sloopytv/bin/sloopytv" &
+              app=$!
+              trap "kill $app 2>/dev/null || true" EXIT
+              timeout 40 xdotool search --sync --onlyvisible --name "^SloopyTV$"
+              sleep 3
+              kill -0 "$app"
+            ' bash "$stage"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: sloopytv-linux-x86_64
-          path: dist/sloopytv-*-linux-x86_64.tar.gz
+          path: dist/sloopytv-*-linux-x86_64*.tar.gz
           if-no-files-found: error

@@ -19,8 +19,24 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import tv.sloopy.ui.theme.Sloopy as S
 
-internal class DesktopWindow(private val state: WindowState) {
-    var expanded by mutableStateOf(false)
+internal class DesktopWindow(val state: WindowState, val small: WindowState, store: LayoutStore) {
+    var mini by mutableStateOf(false)
+    var theater by mutableStateOf(false)
+    var nav by mutableStateOf(store.flag("nav", true))
+    var channels by mutableStateOf(store.flag("channels", true))
+    var navWidth by mutableStateOf(store.int("navWidth", 180).coerceIn(174, 260).toFloat())
+    var channelWidth by mutableStateOf(store.int("channelWidth", 318).coerceIn(260, 480).toFloat())
+    var rewind by mutableStateOf(store.int("rewind", 50).coerceIn(16, 512))
+    var hardware by mutableStateOf(store.flag("hardware", true))
+    var pinned by mutableStateOf(store.flag("pinned", true))
+    var compact by mutableStateOf(store.flag("compact", false))
+    var classic by mutableStateOf(false)
+    var search by mutableStateOf(false)
+    val cinema get() = theater || fullscreen
+
+    // Outgoing and incoming navigation pages overlap during transitions.
+    var desktopPages by mutableIntStateOf(0)
+    val expanded get() = desktopPages > 0
     private var previous = WindowPlacement.Floating
     val fullscreen get() = state.placement == WindowPlacement.Fullscreen
     fun toggleFullscreen() {
@@ -39,8 +55,8 @@ internal val LocalNativeDensity = staticCompositionLocalOf<Density> { error("Mis
 internal fun DesktopPage(content: @Composable () -> Unit) {
     val desktop = LocalDesktop.current
     DisposableEffect(desktop) {
-        desktop.expanded = true
-        onDispose { desktop.expanded = false }
+        desktop.desktopPages++
+        onDispose { desktop.desktopPages-- }
     }
     CompositionLocalProvider(LocalDensity provides LocalNativeDensity.current) {
         MaterialTheme(colors = darkColors(primary = S.amber, surface = S.surface2, onSurface = S.text)) {

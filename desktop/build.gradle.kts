@@ -18,7 +18,8 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val appVersion = "0.6.49"
+val appVersion = "0.6.50"
+val portableLinux = providers.gradleProperty("portableLinux").isPresent
 
 kotlin {
     jvmToolchain(17)
@@ -54,13 +55,9 @@ val replacedOnDesktop = listOf(
 val shared by tasks.registering(Sync::class) {
     inputs.file(project.buildFile)
     from(rootProject.file("app/src/main/kotlin")) { exclude(replacedOnDesktop) }
-    // Keep the TV graph, launch checks and prompts. Only the desktop uses these destinations.
+    // Keep launch checks and global prompts shared. Desktop owns its destination graph.
     filesMatching("tv/sloopy/ui/SloopyRoot.kt") {
-        filter { line -> when (line) {
-            "import tv.sloopy.ui.live.LiveScreen" -> "import tv.sloopy.desktop.LiveScreen"
-            "import tv.sloopy.ui.settings.ProviderScreen" -> "import tv.sloopy.desktop.ProviderScreen"
-            else -> line
-        } }
+        filter { line -> line.replace("else SloopyNav(vm,", "else tv.sloopy.desktop.DesktopNav(vm,") }
     }
     // The guide paints its timeline on a Canvas. Attach desktop input to the generated
     // row, reusing the same selection and menu callbacks as the keyboard.
@@ -125,7 +122,7 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.kxml2)   // XmlPull for the guide parser; Android has it built in
 
-    implementation(compose.desktop.currentOs)
+    implementation(if (portableLinux) compose.desktop.linux_x64 else compose.desktop.currentOs)
     implementation(compose.foundation)
     implementation(compose.material)
     implementation(compose.materialIconsExtended)
@@ -182,5 +179,28 @@ compose.desktop {
             }
         }
         buildTypes.release.proguard { isEnabled.set(false) }
+    }
+}
+
+// Cross-build from any JDK 17 host. Unlike the native Linux package, this uses system Java.
+if (portableLinux) {
+    tasks.register<Tar>("linuxPortable") {
+        val folder = "sloopytv-$appVersion-linux-x86_64-portable"
+        archiveFileName.set("$folder.tar.gz")
+        compression = Compression.GZIP
+        destinationDirectory.set(rootProject.layout.projectDirectory.dir("dist"))
+        into(folder) {
+            from("packaging") { include("sloopytv.desktop", "sloopytv.png") }
+            from("README.md")
+            from("packaging/install.sh") { filePermissions { unix("755") } }
+            into("sloopytv/bin") {
+                from("packaging/sloopytv")
+                filePermissions { unix("755") }
+            }
+            into("sloopytv/lib") {
+                from(tasks.named("jar"))
+                from(configurations.runtimeClasspath)
+            }
+        }
     }
 }

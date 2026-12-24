@@ -1,6 +1,7 @@
 package tv.sloopy.player
 
 import androidx.compose.runtime.mutableLongStateOf
+import kotlinx.serialization.json.*
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import org.jetbrains.skia.Bitmap
@@ -70,7 +71,7 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
                     "sid" to "no", "sub-auto" to "no", "audio-client-name" to "SloopyTV", "title" to "SloopyTV",
                     "user-agent" to userAgent, "network-timeout" to "12",
                     "stream-lavf-o" to "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4",
-                    "cache" to "yes", "cache-secs" to "30", "demuxer-max-bytes" to "300MiB", "demuxer-max-back-bytes" to "50MiB",
+                    "demuxer-seekable-cache" to "yes", "cache" to "yes", "cache-secs" to "30", "demuxer-max-bytes" to "300MiB", "demuxer-max-back-bytes" to "50MiB",
                     "video-sync" to "audio", "framedrop" to "vo",
                 )) lib.mpv_set_option_string(h, k, v)
                 if (lib.mpv_initialize(h) < 0) { why = "mpv could not start"; lib.mpv_terminate_destroy(h); h = null }
@@ -117,6 +118,35 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
     fun setPassthrough(enabled: Boolean) {
         set("audio-spdif", if (enabled) "ac3,eac3,dts" else "")
     }
+
+    fun rewindBuffer(mib: Int) = set("demuxer-max-back-bytes", "${mib.coerceIn(16, 512)}MiB")
+
+    /** Only seek within an actual demuxer range, never ask a provider to open a second stream. */
+    fun jumpInCache(seconds: Int?): Boolean {
+        val time = get("time-pos")?.toDoubleOrNull() ?: return false
+        val ms = cacheTarget(get("demuxer-cache-state") ?: return false, time, seconds) ?: return false
+        seekTo(ms)
+        if (seconds == null) play()
+        return true
+    }
+    fun hardware(enabled: Boolean) = set("hwdec", if (enabled) "auto-copy-safe" else "no")
+    fun subtitle(id: String) = set("sid", id)
+    fun subtitles(): List<Pair<String, String>> {
+        val count = get("track-list/count")?.toIntOrNull() ?: return emptyList()
+        return (0 until count).mapNotNull { i ->
+            val path = "track-list/$i"
+            if (get("$path/type") != "sub") return@mapNotNull null
+            val id = get("$path/id") ?: return@mapNotNull null
+            id to listOfNotNull(get("$path/lang"), get("$path/title")).joinToString(" · ").ifBlank { "Track $id" }
+        }
+    }
+    fun delayAudio(ms: Int) = set("audio-delay", (ms / 1000.0).toString())
+    fun aspect(ratio: String) = set("video-aspect-override", ratio)
+    fun diagnostics(): String = listOfNotNull(
+        get("hwdec-current")?.let { "Decoder: $it" }, get("frame-drop-count")?.let { "Dropped frames: $it" },
+        get("demuxer-cache-duration")?.toDoubleOrNull()?.let { "Buffer: %.1f s".format(it) },
+        get("video-bitrate")?.toDoubleOrNull()?.let { "%.2f Mbps".format(it / 1e6) }
+    ).joinToString("   ·   ")
 
     fun setVolume(percent: Int) {
         set("volume", percent.coerceIn(0, 130).toString())
@@ -347,3 +377,15 @@ class MpvPlayer(private val userAgent: String, private val onUpdate: (Update) ->
     /** Drops the last picture (a channel change cuts to black, never a frozen frame). */
     internal fun clearPicture() = synchronized(frontLock) { front?.close(); front = null; frames.longValue++ }
 }
+
+// libmpv exposes this node as a single JSON value. Its array indices are not property paths.
+internal fun cacheTarget(state: String, time: Double, seconds: Int?): Long? = runCatching {
+    val ranges = Json.parseToJsonElement(state).jsonObject["seekable-ranges"]?.jsonArray
+    ranges?.firstNotNullOfOrNull { range ->
+        val start = range.jsonObject["start"]?.jsonPrimitive?.doubleOrNull ?: return@firstNotNullOfOrNull null
+        val end = range.jsonObject["end"]?.jsonPrimitive?.doubleOrNull ?: return@firstNotNullOfOrNull null
+        if (time !in start..end || end <= start) return@firstNotNullOfOrNull null
+        val target = if (seconds == null) maxOf(time, end - 1) else (time + seconds).coerceIn(start, end)
+        if (seconds != null && target == time) null else kotlin.math.ceil(target * 1000).toLong()
+    }
+}.getOrNull()

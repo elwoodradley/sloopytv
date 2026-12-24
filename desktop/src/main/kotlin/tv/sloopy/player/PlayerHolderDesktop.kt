@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import tv.sloopy.TLog
+import tv.sloopy.core.player.StallWatch
 import tv.sloopy.core.Redact
 import tv.sloopy.data.AndroidHttp
 
@@ -46,6 +47,8 @@ class PlayerHolder(@Suppress("UNUSED_PARAMETER") context: Context) {
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state
 
+    private val stall = StallWatch()
+    private var stableSince = 0L
     private var retries = 0
     private var currentUrl: String? = null
     private var currentLive = true
@@ -62,11 +65,21 @@ class PlayerHolder(@Suppress("UNUSED_PARAMETER") context: Context) {
 
     fun setBuffer(mode: String) = player.setBuffer(mode)
 
-    private fun onPlayerUpdate(u: MpvPlayer.Update) {
+    @Synchronized private fun onPlayerUpdate(u: MpvPlayer.Update) {
         when (u) {
             is MpvPlayer.Update.Props -> {
                 val s = _state.value
-                if (u.playing && !s.isPlaying) retries = 0
+                if (currentUrl != null && currentLive && !s.ended && s.error == null) {
+                    val now = System.nanoTime() / 1_000_000
+                    val frames = if (u.width > 0 && u.height > 0) player.frames.longValue else null
+                    val verdict = stall.tick(now, u.buffering, u.playing, frames)
+                    if (verdict != StallWatch.Verdict.OK) {
+                        fail("The stream stopped responding", verdict.name)
+                        return
+                    }
+                    if (!u.playing || stableSince == 0L) stableSince = if (u.playing) now else 0L
+                    if (u.playing && now - stableSince >= 20000) retries = 0
+                } else if (!currentLive && u.playing) retries = 0
                 _state.value = s.copy(
                     isPlaying = u.playing, audioTracks = u.tracks, audioManual = u.manual, volume = u.volume, muted = u.muted,
                     isBuffering = u.buffering,
@@ -90,22 +103,28 @@ class PlayerHolder(@Suppress("UNUSED_PARAMETER") context: Context) {
     private fun fail(message: String, detail: String) {
         TLog.w { "player error: ${Redact.apply(detail)}" }
         val url = currentUrl ?: return
+        stall.reset()
+        stableSince = 0L
         if (retries < 3 && !detail.startsWith("unknown format")) {
             retries++
             _state.value = _state.value.copy(reconnecting = true)
             player.load(url, startMs = if (currentLive) 0 else player.currentPosition)
             return
         }
+        currentUrl = null
+        player.stopPlayback()
         _state.value = _state.value.copy(error = message, isPlaying = false, isBuffering = false, reconnecting = false)
         onFailed?.invoke(PlaybackException(message))
     }
 
-    fun play(url: String, isLive: Boolean, startPositionMs: Long = 0) {
+    @Synchronized fun play(url: String, isLive: Boolean, startPositionMs: Long = 0) {
         val scheme = url.substringBefore(':').lowercase()
         if (scheme !in setOf("http", "https", "file")) {
             _state.value = PlayerState(isLive = isLive, error = if (scheme == "smb") "Recordings on a network share play on the TV app only for now" else "Not a stream address")
             return
         }
+        stall.reset()
+        stableSince = 0L
         currentUrl = url
         currentLive = isLive
         retries = 0
@@ -113,7 +132,7 @@ class PlayerHolder(@Suppress("UNUSED_PARAMETER") context: Context) {
         player.load(url, startMs = if (isLive) 0 else startPositionMs)
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
         currentUrl = null
         player.stopPlayback()
         _state.value = PlayerState()
