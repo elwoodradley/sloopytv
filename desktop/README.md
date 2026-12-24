@@ -45,6 +45,8 @@ only, append `-Pcompose.desktop.packaging.checkJdkVendor=false` to override the 
 
 ## Linux
 
+Start with [Linux testing](../LINUX-TESTING.md) for a fresh checkout, an isolated demo profile and the test checklist.
+
 Both Linux packages require libmpv. The x86-64 **portable** archive also requires
 Java 17 or newer with desktop support, such as `openjdk-17-jre` on Ubuntu.
 Extract the archive and run `./sloopytv/bin/sloopytv` directly, or use `./install.sh` to add it to the launcher.
